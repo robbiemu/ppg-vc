@@ -12,7 +12,7 @@ import torch.nn as nn
 # Add the project root to Python path
 sys.path.insert(0, '/Users/Shared/Public/github/ppg-vc')
 
-from bin.solver import BaseSolver
+from src.solver import BaseSolver
 from utils.load_yaml import HpsYaml
 import argparse
 

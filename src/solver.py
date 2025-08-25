@@ -40,13 +40,9 @@ class BaseSolver():
         # Name experiment
         self.exp_name = paras.name
         if self.exp_name is None:
-            if 'exp_name' in self.config:
-                self.exp_name = self.config.exp_name
-            else:
-                # By default, exp is named after config file
-                self.exp_name = paras.config.split('/')[-1].replace('.yaml', '')
-            if mode == 'train':
-                self.exp_name += '_seed{}'.format(paras.seed)
+            self.exp_name = self.config.get('exp_name') or self.paras.config.split('/')[-1].replace('.yaml', '')
+        if self.mode == 'train':
+            self.exp_name += '_seed{}'.format(self.paras.seed)
                     
 
         if mode == 'train':
