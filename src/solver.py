@@ -4,7 +4,14 @@ import abc
 import math
 import yaml
 import torch
-from torch.utils.tensorboard import SummaryWriter
+
+# Optional tensorboard import for training logging
+try:
+    from torch.utils.tensorboard import SummaryWriter
+    TENSORBOARD_AVAILABLE = True
+except ImportError:
+    SummaryWriter = None
+    TENSORBOARD_AVAILABLE = False
 
 from src.option import default_hparas
 from src.util import human_format, Timer
@@ -50,8 +57,12 @@ class BaseSolver():
 
             # Logger settings
             self.logdir = os.path.join(paras.logdir, self.exp_name)
-            self.log = SummaryWriter(
-                self.logdir, flush_secs=self.TB_FLUSH_FREQ)
+            if TENSORBOARD_AVAILABLE:
+                self.log = SummaryWriter(
+                    self.logdir, flush_secs=self.TB_FLUSH_FREQ)
+            else:
+                self.log = None
+                self.verbose('Warning: TensorBoard not available. Install with: uv add --optional-group training')
             self.timer = Timer()
 
             # Hyper-parameters
@@ -149,6 +160,9 @@ class BaseSolver():
             log_name  - <str> Name of tensorboard variable 
             log_value - <dict>/<array> Value of variable (e.g. dict of losses), passed if value = None
         '''
+        if not TENSORBOARD_AVAILABLE or self.log is None:
+            return  # Skip logging if tensorboard is not available
+            
         if type(log_dict) is dict:
             log_dict = {key: val for key, val in log_dict.items() if (
                 val is not None and not math.isnan(val))}
@@ -163,6 +177,26 @@ class BaseSolver():
                 self.log.add_text(log_name, log_dict, self.step)
             else:
                 self.log.add_scalars(log_name, log_dict, self.step)
+
+    def optimize_model_with_compile(self):
+        '''
+        Apply torch.compile optimization to the model if enabled and available
+        Should be called after model initialization and before training
+        '''
+        # PyTorch 2.x optimization settings - enable by default if available
+        enable_torch_compile = getattr(self.paras, 'torch_compile', True)
+        
+        if hasattr(torch, 'compile') and enable_torch_compile:
+            try:
+                self.verbose('Applying torch.compile optimization to model...')
+                self.model = torch.compile(self.model)
+                self.verbose('torch.compile optimization applied successfully')
+            except Exception as e:
+                self.verbose(f'Warning: torch.compile failed: {e}. Continuing without compilation.')
+        elif not hasattr(torch, 'compile'):
+            self.verbose('torch.compile not available (PyTorch < 2.0), skipping optimization')
+        else:
+            self.verbose('torch.compile optimization disabled')
 
     def save_checkpoint(self, f_name, metric, score, show_msg=True):
         '''' 

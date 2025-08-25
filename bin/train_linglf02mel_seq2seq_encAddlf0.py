@@ -6,7 +6,7 @@ from matplotlib.ticker import MaxNLocator
 import torch
 from torch.utils.data import DataLoader
 import numpy as np
-from .solver import BaseSolver
+from src.solver import BaseSolver
 from src.data_load import MultiSpkVcDataset, MultiSpkVcCollate
 from src.rnn_ppg2mel import BiRnnPpg2MelModel
 from src.mel_decoder_mol_encAddlf0 import MelDecoderMOL
