@@ -1,6 +1,6 @@
 [project]
 name = "ppg-vc"
-version = "0.1.0"
+version = "0.2.0"
 description = "PPG-based voice conversion with PyTorch"
 authors = [{name = "PPG-VC Contributors"}]
 requires-python = ">=3.11"

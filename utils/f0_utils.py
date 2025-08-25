@@ -171,7 +171,7 @@ def convert_continuous_f0(f0):
 
     # get start and end of f0
     if (f0_tensor == 0).all():
-        logging.warn("all of the f0 values are 0.")
+        logging.warning("all of the f0 values are 0.")
         return uv, f0_tensor
     
     # Get non-zero values
