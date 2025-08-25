@@ -118,6 +118,9 @@ class Solver(BaseSolver):
 
         # Automatically load pre-trained model if self.paras.load is given
         self.load_ckpt()
+        
+        # Apply torch.compile optimization if available
+        self.optimize_model_with_compile()
 
     def exec(self):
         self.verbose("Total training steps {}.".format(
@@ -181,7 +184,8 @@ class Solver(BaseSolver):
                 if self.step > self.max_step:
                     break
             n_epochs += 1
-        self.log.close()
+        if self.log is not None:
+            self.log.close()
 
     def validate(self):
         self.model.eval()

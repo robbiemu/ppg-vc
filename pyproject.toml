@@ -6,21 +6,39 @@ authors = [{name = "PPG-VC Contributors"}]
 requires-python = ">=3.11"
 dependencies = [
     "tqdm",
-    "librosa>=0.10.0",
-    "soundfile",
-    "resampy",
+    # REMOVED: Migrating from librosa ecosystem to PyTorch ecosystem
+    # "librosa>=0.10.0",  # -> torchaudio.transforms
+    # "soundfile",  # -> torchaudio.load  
+    # "resampy",  # -> torchaudio.transforms.Resample
     # "pyworld",  # Disabled due to macOS ARM64 build issues
     "pyyaml",
     "matplotlib>=3.6",
-    "numpy<2",  # Use NumPy 1.x for compatibility with PyTorch 2.1.0
+    "numpy",  # Latest numpy - may not be needed as direct dep with PyTorch 2.8
     "scipy",
     "webrtcvad",
     "setuptools",  # Required by webrtcvad for pkg_resources
     "glob2",
-    # PyTorch will be installed via index-url in uv.lock for CUDA/CPU selection
-    "torch==2.1.0",
+    # Modern PyTorch ecosystem - our new audio processing stack
+    "torch==2.8.0",
     "torchvision",
     "torchaudio",
+    "typeguard<3.0.0",  # Pin to version with check_argument_types
+    "editdistance",
+    "soundfile",  # For audio output in convert_from_wav.py
+    "torch-yin",  # YIN F0 extraction algorithm in PyTorch
+]
+
+[project.optional-dependencies]
+# Training and logging dependencies
+training = [
+    "tensorboard>=2.14.0",  # For training visualization and logging
+]
+# Development dependencies
+dev = [
+    "tensorboard>=2.14.0",
+    "pytest>=7.0.0",
+    "black>=23.0.0",
+    "isort>=5.12.0",
 ]
 
 [tool.uv]

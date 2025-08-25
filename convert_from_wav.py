@@ -11,12 +11,10 @@ from conformer_ppg_model.build_ppg_model import load_ppg_model
 from src.mel_decoder_mol_encAddlf0 import MelDecoderMOL
 from src.mel_decoder_lsa import MelDecoderLSA
 from src.rnn_ppg2mel import BiRnnPpg2MelModel
-import pyworld
-import librosa
-import resampy
-import soundfile as sf
+from src.audio_processing import AudioProcessor
 from utils.f0_utils import get_cont_lf0
 from utils.load_yaml import HpsYaml
+import soundfile as sf
 
 from vocoders.hifigan_model import load_hifigan_generator
 
@@ -36,10 +34,10 @@ def compute_spk_dvec(
 
 
 def compute_f0(wav, sr=16000, frame_period=10.0):
-    wav = wav.astype(np.float64)
-    f0, timeaxis = pyworld.harvest(
-        wav, sr, frame_period=frame_period, f0_floor=20.0, f0_ceil=600.0)
-    return f0
+    """Compute f0 from wav using torchaudio.functional.detect_pitch_frequency."""
+    # Import here to use the updated function from utils
+    from utils.f0_utils import compute_f0 as torchaudio_compute_f0
+    return torchaudio_compute_f0(wav, sr, frame_period)
 
 
 def compute_mean_std(lf0):
@@ -116,7 +114,8 @@ def convert(args):
     ref_fid = os.path.basename(ref_wav_path)[:-4]
     ref_spk_dvec = compute_spk_dvec(ref_wav_path)
     ref_spk_dvec = torch.from_numpy(ref_spk_dvec).unsqueeze(0).to(device)
-    ref_wav, _ = librosa.load(ref_wav_path, sr=16000)
+    ref_wav_tensor, _ = AudioProcessor.load_audio(ref_wav_path, target_sr=16000)
+    ref_wav = ref_wav_tensor.squeeze().cpu().numpy()
     ref_lf0_mean, ref_lf0_std = compute_mean_std(f02lf0(compute_f0(ref_wav)))
     
     source_file_list = sorted(glob.glob(f"{args.src_wav_dir}/*.wav"))
@@ -125,9 +124,10 @@ def convert(args):
     total_rtf = 0.0
     cnt = 0
     for src_wav_path in tqdm(source_file_list):
-        # Load the audio to a numpy array:
-        src_wav, _ = librosa.load(src_wav_path, sr=16000)
-        src_wav_tensor = torch.from_numpy(src_wav).unsqueeze(0).float().to(device)
+        # Load the audio using AudioProcessor:
+        src_wav_tensor, _ = AudioProcessor.load_audio(src_wav_path, target_sr=16000)
+        src_wav = src_wav_tensor.squeeze().cpu().numpy()
+        src_wav_tensor = src_wav_tensor.unsqueeze(0).float().to(device)
         src_wav_lengths = torch.LongTensor([len(src_wav)]).to(device)
         ppg = ppg_model(src_wav_tensor, src_wav_lengths)
 

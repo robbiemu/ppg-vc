@@ -3,14 +3,20 @@ import glob2
 import numpy as np
 import io
 from tqdm import tqdm
-import soundfile
-import resampy
-import pyworld
-
+from src.audio_processing import AudioProcessor
 import torch
 from multiprocessing import cpu_count
 from concurrent.futures import ProcessPoolExecutor
 from functools import partial
+
+# Try to use enhanced F0 utilities with YIN support
+try:
+    from utils.f0_utils import compute_f0 as enhanced_compute_f0
+    F0_ENHANCED = True
+except ImportError:
+    # Fallback to basic torchaudio
+    import torchaudio.functional as F
+    F0_ENHANCED = False
 
 
 def compute_f0(
@@ -20,10 +26,45 @@ def compute_f0(
     f0_ceil=600.0,
     frame_period=10.0
 ):
-    wav = wav.astype(np.float64)
-    f0, timeaxis = pyworld.harvest(
-        wav, sr, frame_period=frame_period, f0_floor=20.0, f0_ceil=600.0)
-    return f0.astype(np.float32)
+    """F0 computation with enhanced backend support (YIN preferred, torchaudio fallback)."""
+    
+    if F0_ENHANCED:
+        # Use enhanced F0 utilities with YIN/torchaudio automatic selection
+        # Map parameters to the enhanced function signature
+        return enhanced_compute_f0(
+            wav, 
+            sr=int(sr), 
+            frame_period=frame_period,
+            backend="yin"  # Prefer YIN, will fallback to torchaudio if unavailable
+        )
+    else:
+        # Fallback to basic torchaudio implementation
+        # Convert numpy array to torch tensor
+        if isinstance(wav, np.ndarray):
+            wav_tensor = torch.from_numpy(wav).float()
+        else:
+            wav_tensor = wav.float()
+        
+        # Add batch dimension if needed
+        if wav_tensor.dim() == 1:
+            wav_tensor = wav_tensor.unsqueeze(0)
+        
+        # Convert frame_period from ms to seconds
+        frame_time = frame_period / 1000.0
+        
+        # Use torchaudio's pitch detection
+        f0 = F.detect_pitch_frequency(
+            wav_tensor, 
+            sample_rate=int(sr),
+            frame_time=frame_time,
+            freq_low=int(f0_floor),
+            freq_high=int(f0_ceil)
+        )
+        
+        # Convert back to numpy and squeeze batch dimension
+        f0_numpy = f0.squeeze(0).numpy().astype(np.float32)
+        
+        return f0_numpy
 
 
 def compute_f0_from_wav(
@@ -33,13 +74,16 @@ def compute_f0_from_wav(
     f0_ceil,
     frame_period_ms,
 ):
-    # try:
-    wav, sr = soundfile.read(wavfile_path)
+    # Load and resample audio using torchaudio
+    wav_tensor, sr = AudioProcessor.load_audio(wavfile_path, target_sr=sampling_rate)
+    
+    # Convert to numpy for pyworld (when available)
+    wav = wav_tensor.squeeze().cpu().numpy()
+    
     if len(wav) < sr:
         return None, sr, len(wav)
-    if sr != sampling_rate:
-        wav = resampy.resample(wav, sr, sampling_rate)
-        sr = sampling_rate
+    
+    # Note: sr is already sampling_rate due to target_sr parameter above
     f0 = compute_f0(wav, sr, f0_floor, f0_ceil, frame_period_ms)
     return f0, sr, len(wav)
 
@@ -133,6 +177,13 @@ def main():
     parser = get_parser()
     args = parser.parse_args()
     print(args)
+    
+    # Display F0 backend information
+    if F0_ENHANCED:
+        print("✅ Using enhanced F0 extraction with YIN/TorchAudio backends")
+    else:
+        print("⚠️  Using basic TorchAudio F0 extraction (install utils.f0_utils for YIN support)")
+    
     run(args)
 
 

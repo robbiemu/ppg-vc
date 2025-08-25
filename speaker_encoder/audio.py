@@ -4,8 +4,9 @@ from pathlib import Path
 from typing import Optional, Union
 import numpy as np
 import webrtcvad
-import librosa
 import struct
+import torch
+from src.audio_processing import AudioProcessor
 
 int16_max = (2 ** 15) - 1
 
@@ -25,13 +26,16 @@ def preprocess_wav(fpath_or_wav: Union[str, Path, np.ndarray],
     """
     # Load the wav from disk if needed
     if isinstance(fpath_or_wav, str) or isinstance(fpath_or_wav, Path):
-        wav, source_sr = librosa.load(fpath_or_wav, sr=None)
+        # Use torchaudio for loading and automatic resampling
+        wav_tensor, source_sr = AudioProcessor.load_audio(fpath_or_wav, target_sr=sampling_rate)
+        wav = wav_tensor.squeeze().cpu().numpy()  # Convert to numpy for compatibility
     else:
         wav = fpath_or_wav
-    
-    # Resample the wav if needed
-    if source_sr is not None and source_sr != sampling_rate:
-        wav = librosa.resample(wav, source_sr, sampling_rate)
+        # If source_sr is provided and differs, resample using torchaudio
+        if source_sr is not None and source_sr != sampling_rate:
+            wav_tensor = torch.from_numpy(wav).float().unsqueeze(0)
+            resampled = AudioProcessor.resample(wav_tensor, source_sr, sampling_rate)
+            wav = resampled.squeeze().cpu().numpy()
         
     # Apply the preprocessing: normalize volume and shorten long silences 
     wav = normalize_volume(wav, audio_norm_target_dBFS, increase_only=True)
@@ -45,13 +49,20 @@ def wav_to_mel_spectrogram(wav):
     Derives a mel spectrogram ready to be used by the encoder from a preprocessed audio waveform.
     Note: this not a log-mel spectrogram.
     """
-    frames = librosa.feature.melspectrogram(
-        wav,
-        sampling_rate,
+    # Convert numpy array to torch tensor
+    wav_tensor = torch.from_numpy(wav).float()
+    
+    # Use torchaudio for mel spectrogram computation
+    mel_tensor = AudioProcessor.mel_spectrogram(
+        wav_tensor,
+        sample_rate=sampling_rate,
         n_fft=int(sampling_rate * mel_window_length / 1000),
         hop_length=int(sampling_rate * mel_window_step / 1000),
         n_mels=mel_n_channels
     )
+    
+    # Convert back to numpy and transpose to match librosa output format
+    frames = mel_tensor.cpu().numpy()
     return frames.astype(np.float32).T
 
 
