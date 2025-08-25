@@ -144,54 +144,65 @@ class OneshotVcDataset(torch.utils.data.Dataset):
     def __getitem__(self, index):
         fid = self.fid_list[index]
         
-        # 1. Load features
+        # 1. Load features and immediately convert to tensors
         if fid.startswith("p"):
             # vctk
-            ppg = np.load(f"{self.vctk_ppg_dir}/{fid}.{self.ppg_file_ext}")
-            f0 = np.load(f"{self.vctk_f0_dir}/{fid}.{self.f0_file_ext}")
-            mel = self.compute_mel(f"{self.vctk_wav_dir}/{fid}.{self.wav_file_ext}")
+            ppg_np = np.load(f"{self.vctk_ppg_dir}/{fid}.{self.ppg_file_ext}")
+            f0_np = np.load(f"{self.vctk_f0_dir}/{fid}.{self.f0_file_ext}")
+            mel_np = self.compute_mel(f"{self.vctk_wav_dir}/{fid}.{self.wav_file_ext}")
         else:
             # libritts
-            ppg = np.load(f"{self.libri_ppg_dir}/{fid}.{self.ppg_file_ext}")
-            f0 = np.load(f"{self.libri_f0_dir}/{fid}.{self.f0_file_ext}")
-            mel = self.compute_mel(f"{self.libri_wav_dir}/{fid}.{self.wav_file_ext}")
-        if self.min_max_norm_mel:
-            mel = self.bin_level_min_max_norm(mel)
+            ppg_np = np.load(f"{self.libri_ppg_dir}/{fid}.{self.ppg_file_ext}")
+            f0_np = np.load(f"{self.libri_f0_dir}/{fid}.{self.f0_file_ext}")
+            mel_np = self.compute_mel(f"{self.libri_wav_dir}/{fid}.{self.wav_file_ext}")
         
-        f0, ppg, mel = self._adjust_lengths(f0, ppg, mel)
+        # Convert to tensors immediately after loading
+        ppg_tensor = torch.from_numpy(ppg_np.astype(np.float32))
+        f0_tensor = torch.from_numpy(f0_np.astype(np.float32))
+        
+        # Handle mel normalization before converting to tensor
+        if self.min_max_norm_mel:
+            mel_np = self.bin_level_min_max_norm(mel_np)
+        mel_tensor = torch.from_numpy(mel_np.astype(np.float32))
+        
+        # 2. Adjust lengths using tensor-compatible function
+        f0_tensor, ppg_tensor, mel_tensor = self._adjust_lengths(f0_tensor, ppg_tensor, mel_tensor)
         spk_dvec = self.get_spk_dvec(fid)
 
-        # 2. Convert f0 to continuous log-f0 and u/v flags
-        uv, cont_lf0 = get_cont_lf0(f0, 10.0, False)
-        # cont_lf0 = (cont_lf0 - np.amin(cont_lf0)) / (np.amax(cont_lf0) - np.amin(cont_lf0))
-        # cont_lf0 = self.utt_mvn(cont_lf0)
-        lf0_uv = np.concatenate([cont_lf0[:, np.newaxis], uv[:, np.newaxis]], axis=1)
-
-        # uv, cont_f0 = convert_continuous_f0(f0)
-        # cont_f0 = (cont_f0 - np.amin(cont_f0)) / (np.amax(cont_f0) - np.amin(cont_f0))
-        # lf0_uv = np.concatenate([cont_f0[:, np.newaxis], uv[:, np.newaxis]], axis=1)
+        # 3. Process F0 using tensor-native functions
+        uv, cont_lf0 = get_cont_lf0(f0_tensor, 10.0, False)
         
-        # 3. Convert numpy array to torch.tensor
-        ppg = torch.from_numpy(ppg)
-        lf0_uv = torch.from_numpy(lf0_uv)
-        mel = torch.from_numpy(mel)
+        # Concatenate using torch.cat instead of np.concatenate
+        lf0_uv = torch.cat([cont_lf0.unsqueeze(-1), uv.unsqueeze(-1)], dim=-1)
         
-        return (ppg, lf0_uv, mel, spk_dvec, fid)
+        # All data is already in tensor format - no conversions needed!
+        return (ppg_tensor, lf0_uv, mel_tensor, spk_dvec, fid)
 
     def check_lengths(self, f0, ppg, mel):
+        """Check lengths of features (works with both numpy arrays and tensors)."""
         LEN_THRESH = 10
-        assert abs(len(ppg) - len(f0)) <= LEN_THRESH, \
-            f"{abs(len(ppg) - len(f0))}"
-        assert abs(len(mel) - len(f0)) <= LEN_THRESH, \
-            f"{abs(len(mel) - len(f0))}"
+        # Handle both numpy arrays and tensors
+        f0_len = f0.shape[0] if hasattr(f0, 'shape') else len(f0)
+        ppg_len = ppg.shape[0] if hasattr(ppg, 'shape') else len(ppg)
+        mel_len = mel.shape[0] if hasattr(mel, 'shape') else len(mel)
+        
+        assert abs(ppg_len - f0_len) <= LEN_THRESH, \
+            f"PPG-F0 length mismatch: {abs(ppg_len - f0_len)}"
+        assert abs(mel_len - f0_len) <= LEN_THRESH, \
+            f"MEL-F0 length mismatch: {abs(mel_len - f0_len)}"
     
     def _adjust_lengths(self, f0, ppg, mel):
+        """Adjust lengths of features (tensor-compatible)."""
         self.check_lengths(f0, ppg, mel)
-        min_len = min(
-            len(f0),
-            len(ppg),
-            len(mel),
-        )
+        
+        # Handle both numpy arrays and tensors
+        f0_len = f0.shape[0] if hasattr(f0, 'shape') else len(f0)
+        ppg_len = ppg.shape[0] if hasattr(ppg, 'shape') else len(ppg)
+        mel_len = mel.shape[0] if hasattr(mel, 'shape') else len(mel)
+        
+        min_len = min(f0_len, ppg_len, mel_len)
+        
+        # Slicing works the same for both numpy arrays and tensors
         f0 = f0[:min_len]
         ppg = ppg[:min_len]
         mel = mel[:min_len]
