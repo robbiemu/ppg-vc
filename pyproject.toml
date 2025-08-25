@@ -1,0 +1,33 @@
+[project]
+name = "ppg-vc"
+version = "0.1.0"
+description = "PPG-based voice conversion with PyTorch"
+authors = [{name = "PPG-VC Contributors"}]
+requires-python = ">=3.11"
+dependencies = [
+    "tqdm",
+    "librosa>=0.10.0",
+    "soundfile",
+    "resampy",
+    # "pyworld",  # Disabled due to macOS ARM64 build issues
+    "pyyaml",
+    "matplotlib>=3.6",
+    "numpy<2",  # Use NumPy 1.x for compatibility with PyTorch 2.1.0
+    "scipy",
+    "webrtcvad",
+    "setuptools",  # Required by webrtcvad for pkg_resources
+    "glob2",
+    # PyTorch will be installed via index-url in uv.lock for CUDA/CPU selection
+    "torch==2.1.0",
+    "torchvision",
+    "torchaudio",
+]
+
+[tool.uv]
+# PyTorch sources configuration for CUDA/CPU selection
+# Note: On macOS we use default PyPI (MPS support), on Linux we'd use CUDA index
+
+[[tool.uv.index]]
+name = "pytorch-cu121"
+url = "https://download.pytorch.org/whl/cu121"
+explicit = true
