@@ -8,6 +8,7 @@ import torch
 from multiprocessing import cpu_count
 from concurrent.futures import ProcessPoolExecutor
 from functools import partial
+import yaml
 
 # Try to use enhanced F0 utilities with YIN support
 try:
@@ -17,6 +18,13 @@ except ImportError:
     # Fallback to basic torchaudio
     import torchaudio.functional as F
     F0_ENHANCED = False
+
+# Load configuration
+with open('config/default_params.yaml', 'r') as f:
+    config = yaml.safe_load(f)
+default_f0_floor = config['f0_extraction']['f0_floor']
+default_f0_ceil = config['f0_extraction']['f0_ceil']
+default_frame_period = config['f0_extraction']['frame_period_ms']
 
 
 def compute_f0(

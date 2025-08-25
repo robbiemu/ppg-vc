@@ -49,7 +49,7 @@ class TestSolver(BaseSolver):
         self.model = SimpleTestModel().to(self.device)
         self.verbose(f"Model created on device: {self.device}")
         self.verbose(f"torch.compile available: {hasattr(torch, 'compile')}")
-        self.verbose(f"torch.compile enabled: {self.enable_torch_compile}")
+        self.verbose(f"torch.compile enabled: {self.paras.torch_compile}")
         
         # Apply torch.compile optimization
         self.optimize_model_with_compile()

@@ -1,5 +1,8 @@
 from multiprocess.pool import ThreadPool
-from speaker_encoder.params_data import *
+from speaker_encoder.config import get_config
+
+# Get configuration
+config = get_config()
 from speaker_encoder.config import librispeech_datasets, anglophone_nationalites
 from datetime import datetime
 from speaker_encoder import audio

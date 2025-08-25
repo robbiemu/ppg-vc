@@ -1,7 +1,10 @@
 from speaker_encoder.data_objects.random_cycler import RandomCycler
 from speaker_encoder.data_objects.speaker_batch import SpeakerBatch
 from speaker_encoder.data_objects.speaker import Speaker
-from speaker_encoder.params_data import partials_n_frames
+from speaker_encoder.config import get_config
+
+# Get configuration
+config = get_config()
 from torch.utils.data import Dataset, DataLoader
 from pathlib import Path
 
@@ -52,5 +55,5 @@ class SpeakerVerificationDataLoader(DataLoader):
         )
 
     def collate(self, speakers):
-        return SpeakerBatch(speakers, self.utterances_per_speaker, partials_n_frames) 
+        return SpeakerBatch(speakers, self.utterances_per_speaker, config.speaker_encoder.partials_n_frames) 
     

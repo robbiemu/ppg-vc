@@ -26,8 +26,23 @@ Notes:
 - BiLSTM-based One-shot VC model are uploaded ([link](https://drive.google.com/drive/folders/1JeFntg2ax9gX4POFbQwcS85eC9hyQ6W6?usp=sharing))
 
 
-## How to use
-### Setup with virtualenv
+## Configuration System
+
+This project now uses a hierarchical configuration system:
+
+1. `config/default_params.yaml` - Default parameters for all modules
+2. Experiment YAML files - Experiment-specific configurations (in `config/experiments/`)
+3. Environment variables - Machine-specific paths (defined in `.env`)
+
+To set up your environment:
+
+```bash
+cp config/.env.example .env
+```
+
+Then edit `.env` to match your local paths.
+
+See `config/README.md` for more details.
 ```
 $ cd tools
 $ make

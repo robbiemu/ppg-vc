@@ -1,4 +1,7 @@
-from speaker_encoder.params_data import *
+from speaker_encoder.config import get_config
+
+# Get configuration
+config = get_config()
 from speaker_encoder.model import SpeakerEncoder
 from speaker_encoder.audio import preprocess_wav   # We want to expose this function from here
 from matplotlib import cm

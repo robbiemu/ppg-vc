@@ -1,10 +1,13 @@
+from speaker_encoder.config import get_config
 from speaker_encoder.visualizations import Visualizations
 from speaker_encoder.data_objects import SpeakerVerificationDataLoader, SpeakerVerificationDataset
-from speaker_encoder.params_model import *
 from speaker_encoder.model import SpeakerEncoder
 from utils.profiler import Profiler
 from pathlib import Path
 import torch
+
+# Get configuration
+config = get_config()
 
 def sync(device: torch.device):
     # FIXME
@@ -20,8 +23,8 @@ def train(run_id: str, clean_data_root: Path, models_dir: Path, umap_every: int,
     dataset = SpeakerVerificationDataset(clean_data_root)
     loader = SpeakerVerificationDataLoader(
         dataset,
-        speakers_per_batch,       # 64
-        utterances_per_speaker,   # 10
+        config.speaker_encoder.speakers_per_batch,       # 64
+        config.speaker_encoder.utterances_per_speaker,   # 10
         num_workers=8,
     )
     

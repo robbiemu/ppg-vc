@@ -1,45 +1,23 @@
-librispeech_datasets = {
-    "train": {
-        "clean": ["LibriSpeech/train-clean-100", "LibriSpeech/train-clean-360"],
-        "other": ["LibriSpeech/train-other-500"]
-    },
-    "test": {
-        "clean": ["LibriSpeech/test-clean"],
-        "other": ["LibriSpeech/test-other"]
-    },
-    "dev": {
-        "clean": ["LibriSpeech/dev-clean"],
-        "other": ["LibriSpeech/dev-other"]
-    },
-}
-libritts_datasets = {
-    "train": {
-        "clean": ["LibriTTS/train-clean-100", "LibriTTS/train-clean-360"],
-        "other": ["LibriTTS/train-other-500"]
-    },
-    "test": {
-        "clean": ["LibriTTS/test-clean"],
-        "other": ["LibriTTS/test-other"]
-    },
-    "dev": {
-        "clean": ["LibriTTS/dev-clean"],
-        "other": ["LibriTTS/dev-other"]
-    },
-}
-voxceleb_datasets = {
-    "voxceleb1" : {
-        "train": ["VoxCeleb1/wav"],
-        "test": ["VoxCeleb1/test_wav"]
-    },
-    "voxceleb2" : {
-        "train": ["VoxCeleb2/dev/aac"],
-        "test": ["VoxCeleb2/test_wav"]
-    }
-}
+import os
+import yaml
+from utils.load_yaml import Dotdict
 
-other_datasets = [
-    "LJSpeech-1.1",
-    "VCTK-Corpus/wav48",
-]
+# Global config object
+_config = None
 
-anglophone_nationalites = ["australia", "canada", "ireland", "uk", "usa"]
+def load_config():
+    """Load the default configuration parameters."""
+    global _config
+    if _config is None:
+        # Load default parameters
+        with open('config/default_params.yaml', 'r') as f:
+            default_params = yaml.safe_load(f)
+        _config = Dotdict(default_params)
+    return _config
+
+def get_config():
+    """Get the global configuration object."""
+    global _config
+    if _config is None:
+        _config = load_config()
+    return _config

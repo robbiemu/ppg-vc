@@ -1,5 +1,4 @@
-from speaker_encoder.params_model import *
-from speaker_encoder.params_data import *
+from speaker_encoder.config import get_config
 from scipy.interpolate import interp1d
 from sklearn.metrics import roc_curve
 from torch.nn.utils import clip_grad_norm_
@@ -8,6 +7,9 @@ from torch import nn
 import numpy as np
 import torch
 
+# Get configuration
+config = get_config()
+
 
 class SpeakerEncoder(nn.Module):
     def __init__(self, device, loss_device):
@@ -15,12 +17,12 @@ class SpeakerEncoder(nn.Module):
         self.loss_device = loss_device
         
         # Network defition
-        self.lstm = nn.LSTM(input_size=mel_n_channels,     # 40
-                            hidden_size=model_hidden_size, # 256 
-                            num_layers=model_num_layers,   # 3 
+        self.lstm = nn.LSTM(input_size=config.speaker_encoder.mel_n_channels,     # 40
+                            hidden_size=config.speaker_encoder.model_hidden_size, # 256 
+                            num_layers=config.speaker_encoder.model_num_layers,   # 3 
                             batch_first=True).to(device)
-        self.linear = nn.Linear(in_features=model_hidden_size, 
-                                out_features=model_embedding_size).to(device)
+        self.linear = nn.Linear(in_features=config.speaker_encoder.model_hidden_size, 
+                                out_features=config.speaker_encoder.model_embedding_size).to(device)
         self.relu = torch.nn.ReLU().to(device)
         
         # Cosine similarity scaling (with fixed initial parameter values)
