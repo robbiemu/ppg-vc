@@ -30,7 +30,7 @@ class Solver(BaseSolver):
         self.att_ws_dir = f"{self.logdir}/att_ws"
         os.makedirs(self.att_ws_dir, exist_ok=True)
         self.best_loss = np.inf
-        
+
         # Log hyperparameters at the start of training
         if self.step == 0 and self.log is not None:
             hparams = {
@@ -208,10 +208,14 @@ class Solver(BaseSolver):
                             "tr/stop-loss": stop_loss,
                         },
                     )
-                    
+
                     # Log learning rate
                     if self.log is not None:
-                        lr = self.optimizer.get_lr()[0] if hasattr(self.optimizer, 'get_lr') else self.config.hparas.learning_rate
+                        lr = (
+                            self.optimizer.get_lr()[0]
+                            if hasattr(self.optimizer, "get_lr")
+                            else self.config.hparas.learning_rate
+                        )
                         self.write_log("learning_rate", {"lr": lr})
 
                 # Validation
@@ -308,16 +312,16 @@ class Solver(BaseSolver):
                     ax.yaxis.set_major_locator(MaxNLocator(integer=True))
                 fig_name = f"{self.att_ws_dir}/{fid}_step{self.step}.png"
                 fig.savefig(fig_name)
-                
+
                 # Log attention plot to TensorBoard
                 if self.log is not None:
-                    import PIL.Image
+
                     # Convert matplotlib figure to image for TensorBoard
                     fig.canvas.draw()
                     buf = np.frombuffer(fig.canvas.tostring_rgb(), dtype=np.uint8)
                     buf = buf.reshape(fig.canvas.get_width_height()[::-1] + (3,))
                     self.write_log(f"attention/{fid}", (buf, "HWC"))
-                
+
                 plt.close(fig)
 
         # Resume training

@@ -1,9 +1,10 @@
+from dataclasses import dataclass
 from pathlib import Path
-import torch
-import numpy as np
-from datetime import datetime
 from time import perf_counter as timer
+
 import matplotlib.pyplot as plt
+import numpy as np
+import torch
 
 # Try to import tensorboard, fallback to print if not available
 try:
@@ -20,13 +21,31 @@ from speaker_encoder.data_objects import (
     SpeakerVerificationDataset,
 )
 from speaker_encoder.model import SpeakerEncoder
-# Profiler import removed as it's not available in this project
 
 # Get configuration
 config = get_config()
 
 
+@dataclass
+class TrainingState:
+    """Encapsulates training state variables."""
+
+    step_times: list = None
+    losses: list = None
+    eers: list = None
+    last_update_timestamp: float = 0.0
+
+    def __post_init__(self):
+        if self.step_times is None:
+            self.step_times = []
+        if self.losses is None:
+            self.losses = []
+        if self.eers is None:
+            self.eers = []
+
+
 def sync(device: torch.device):
+    """Synchronize CUDA operations."""
     # FIXME
     return
     # For correct profiling (cuda operations are async)
@@ -34,18 +53,18 @@ def sync(device: torch.device):
         torch.cuda.synchronize(device)
 
 
-def train(
-    run_id: str,
-    clean_data_root: Path,
-    models_dir: Path,
-    umap_every: int,
-    save_every: int,
-    backup_every: int,
-    vis_every: int,
-    force_restart: bool,
-    visdom_server: str,
-    no_visdom: bool,
-):
+def initialize_training(
+    clean_data_root: Path, models_dir: Path, force_restart: bool, run_id: str
+) -> tuple[
+    SpeakerVerificationDataset,
+    SpeakerVerificationDataLoader,
+    SpeakerEncoder,
+    torch.optim.Optimizer,
+    Path,
+    Path,
+    int,
+]:
+    """Initialize training components."""
     # Create a dataset and a dataloader
     dataset = SpeakerVerificationDataset(clean_data_root)
     loader = SpeakerVerificationDataLoader(
@@ -88,6 +107,16 @@ def train(
         print("Starting the training from scratch.")
     model.train()
 
+    return dataset, loader, model, optimizer, state_fpath, backup_dir, init_step
+
+
+def setup_tensorboard(
+    dataset: SpeakerVerificationDataset, no_visdom: bool, run_id: str
+) -> tuple[SummaryWriter | None, str]:
+    """Setup TensorBoard writer and log initial information."""
+    writer = None
+    device_name = "CPU"
+
     # Initialize TensorBoard writer
     if TENSORBOARD_AVAILABLE and not no_visdom:
         logdir = Path("log") / run_id
@@ -117,171 +146,243 @@ def train(
         )
         writer.add_text("implementation", f"<b>Device</b>: {device_name}")
     else:
-        writer = None
         print(
             "TensorBoard not available. Install with: uv add --optional-group training"
         )
 
-    # Tracking data
-    last_update_timestamp = timer()
-    step_times = []
-    losses = []
-    eers = []
+    return writer, device_name
+
+
+def process_batch(
+    speaker_batch, model: SpeakerEncoder, device, loss_device
+) -> tuple[torch.Tensor, float, float]:
+    """Process a single batch through forward pass and loss calculation."""
+    # Forward pass
+    inputs = torch.from_numpy(speaker_batch.data).to(device)
+    sync(device)
+    embeds = model(inputs)
+    sync(device)
+    embeds_loss = embeds.view(
+        (
+            config.speaker_encoder.speakers_per_batch,
+            config.speaker_encoder.utterances_per_speaker,
+            -1,
+        )
+    ).to(loss_device)
+    loss, eer = model.loss(embeds_loss)
+    sync(loss_device)
+
+    return embeds, loss, eer
+
+
+def update_logs(
+    state: TrainingState,
+    writer: SummaryWriter | None,
+    device_name: str,
+    step: int,
+    vis_every: int,
+) -> None:
+    """Update logs every vis_every steps."""
+    # Update logs every <vis_every> steps
+    if step % vis_every == 0:
+        time_string = f"Step time:  mean: {int(np.mean(state.step_times)):5d}ms  std: {int(np.std(state.step_times)):5d}ms"
+        print(
+            f"\nStep {step:6d}   Loss: {np.mean(state.losses):.4f}   EER: {np.mean(state.eers):.4f}   {time_string}"
+        )
+
+        if writer is not None:
+            # Log scalars
+            writer.add_scalar("loss", np.mean(state.losses), step)
+            writer.add_scalar("eer", np.mean(state.eers), step)
+
+            # Log implementation details with timing
+            time_info = f"<b>{time_string}</b>"
+            writer.add_text(
+                "implementation", f"<b>Device</b>: {device_name}<br>{time_info}"
+            )
+
+        # Reset the tracking
+        state.losses.clear()
+        state.eers.clear()
+        state.step_times.clear()
+
+
+def handle_projections(
+    embeds: torch.Tensor,
+    step: int,
+    run_id: str,
+    backup_dir: Path,
+    writer: SummaryWriter | None,
+) -> None:
+    """Handle UMAP projections and visualization."""
+    print(f"Drawing and saving projections (step {step})")
+    backup_dir.mkdir(exist_ok=True)
+    projection_fpath = backup_dir.joinpath(f"{run_id}_umap_{step:06d}.png")
+
+    with torch.no_grad():
+        embeds_np = embeds.detach().cpu().numpy()
+
+    # Create UMAP projection
+    try:
+        import umap
+
+        n_speakers = min(
+            10, len(embeds_np) // config.speaker_encoder.utterances_per_speaker
+        )
+        embeds_subset = embeds_np[
+            : n_speakers * config.speaker_encoder.utterances_per_speaker
+        ]
+        ground_truth = np.repeat(
+            np.arange(n_speakers), config.speaker_encoder.utterances_per_speaker
+        )
+
+        # Define colormap
+        colormap = (
+            np.array(
+                [
+                    [76, 255, 0],
+                    [0, 127, 70],
+                    [255, 0, 0],
+                    [255, 217, 38],
+                    [0, 135, 255],
+                    [165, 0, 165],
+                    [255, 167, 255],
+                    [0, 255, 255],
+                    [255, 96, 38],
+                    [142, 76, 0],
+                    [33, 0, 127],
+                    [0, 0, 0],
+                    [183, 183, 183],
+                ],
+                dtype=np.float,
+            )
+            / 255
+        )
+        colors = [colormap[i] for i in ground_truth]
+
+        reducer = umap.UMAP()
+        projected = reducer.fit_transform(embeds_subset)
+        plt.scatter(projected[:, 0], projected[:, 1], c=colors)
+        plt.gca().set_aspect("equal", "datalim")
+        plt.title(f"UMAP projection (step {step})")
+        plt.savefig(projection_fpath)
+        plt.close()
+
+        # Log to TensorBoard if available
+        if writer is not None:
+            import PIL.Image
+
+            image = PIL.Image.open(projection_fpath)
+            writer.add_image(
+                "umap_projection", np.array(image), step, dataformats="HWC"
+            )
+    except ImportError:
+        print("UMAP not available for projections")
+
+
+def save_model(
+    model: SpeakerEncoder,
+    optimizer: torch.optim.Optimizer,
+    state_fpath: Path,
+    backup_dir: Path,
+    run_id: str,
+    step: int,
+    save_every: int,
+    backup_every: int,
+) -> None:
+    """Handle model saving and backups."""
+    # Overwrite the latest version of the model
+    if save_every != 0 and step % save_every == 0:
+        print(f"Saving the model (step {step})")
+        torch.save(
+            {
+                "step": step + 1,
+                "model_state": model.state_dict(),
+                "optimizer_state": optimizer.state_dict(),
+            },
+            state_fpath,
+        )
+
+    # Make a backup
+    if backup_every != 0 and step % backup_every == 0:
+        print(f"Making a backup (step {step})")
+        backup_dir.mkdir(exist_ok=True)
+        backup_fpath = backup_dir.joinpath(f"{run_id}_bak_{step:06d}.pt")
+        torch.save(
+            {
+                "step": step + 1,
+                "model_state": model.state_dict(),
+                "optimizer_state": optimizer.state_dict(),
+            },
+            backup_fpath,
+        )
+
+
+def train(
+    run_id: str,
+    clean_data_root: Path,
+    models_dir: Path,
+    umap_every: int,
+    save_every: int,
+    backup_every: int,
+    vis_every: int,
+    force_restart: bool,
+    visdom_server: str,
+    no_visdom: bool,
+):
+    """Main training function - refactored for better complexity."""
+    # Initialize training components
+    dataset, loader, model, optimizer, state_fpath, backup_dir, init_step = (
+        initialize_training(clean_data_root, models_dir, force_restart, run_id)
+    )
+
+    # Setup TensorBoard
+    writer, device_name = setup_tensorboard(dataset, no_visdom, run_id)
+
+    # Initialize training state
+    state = TrainingState()
+    state.last_update_timestamp = timer()
     print(f"Updating the visualizations every {vis_every} steps.")
 
     # Training loop
-    # Profiler removed as it's not available in this project
     for step, speaker_batch in enumerate(loader, init_step):
-        # Forward pass
-        inputs = torch.from_numpy(speaker_batch.data).to(device)
-        sync(device)
-        # profiler.tick(f"Data to {device}")
-        embeds = model(inputs)
-        sync(device)
-        # profiler.tick("Forward pass")
-        embeds_loss = embeds.view(
-            (
-                config.speaker_encoder.speakers_per_batch,
-                config.speaker_encoder.utterances_per_speaker,
-                -1,
-            )
-        ).to(loss_device)
-        loss, eer = model.loss(embeds_loss)
-        sync(loss_device)
-        # profiler.tick("Loss")
+        # Process batch
+        embeds, loss, eer = process_batch(
+            speaker_batch, model, model.device, torch.device("cpu")
+        )
 
         # Backward pass
         model.zero_grad()
         loss.backward()
-        # profiler.tick("Backward pass")
         model.do_gradient_ops()
         optimizer.step()
-        # profiler.tick("Parameter update")
 
         # Update tracking data
         now = timer()
-        step_times.append(1000 * (now - last_update_timestamp))
-        last_update_timestamp = now
-        losses.append(loss.item())
-        eers.append(eer)
+        state.step_times.append(1000 * (now - state.last_update_timestamp))
+        state.last_update_timestamp = now
+        state.losses.append(loss.item())
+        state.eers.append(eer)
         print(".", end="")
 
-        # Update logs every <vis_every> steps
-        if step % vis_every == 0:
-            time_string = f"Step time:  mean: {int(np.mean(step_times)):5d}ms  std: {int(np.std(step_times)):5d}ms"
-            print(
-                f"\nStep {step:6d}   Loss: {np.mean(losses):.4f}   EER: {np.mean(eers):.4f}   {time_string}"
-            )
-
-            if writer is not None:
-                # Log scalars
-                writer.add_scalar("loss", np.mean(losses), step)
-                writer.add_scalar("eer", np.mean(eers), step)
-
-                # Log implementation details with timing
-                time_info = f"<b>{time_string}</b>"
-                writer.add_text(
-                    "implementation", f"<b>Device</b>: {device_name}<br>{time_info}"
-                )
-
-            # Reset the tracking
-            losses.clear()
-            eers.clear()
-            step_times.clear()
+        # Update logs
+        update_logs(state, writer, device_name, step, vis_every)
 
         # Draw projections and save them to the backup folder
         if umap_every != 0 and step % umap_every == 0:
-            print(f"Drawing and saving projections (step {step})")
-            backup_dir.mkdir(exist_ok=True)
-            projection_fpath = backup_dir.joinpath(f"{run_id}_umap_{step:06d}.png")
+            handle_projections(embeds, step, run_id, backup_dir, writer)
 
-            with torch.no_grad():
-                embeds_np = embeds.detach().cpu().numpy()
-
-            # Create UMAP projection
-            try:
-                import umap
-
-                n_speakers = min(
-                    10, len(embeds_np) // config.speaker_encoder.utterances_per_speaker
-                )
-                embeds_subset = embeds_np[
-                    : n_speakers * config.speaker_encoder.utterances_per_speaker
-                ]
-                ground_truth = np.repeat(
-                    np.arange(n_speakers), config.speaker_encoder.utterances_per_speaker
-                )
-
-                # Define colormap
-                colormap = (
-                    np.array(
-                        [
-                            [76, 255, 0],
-                            [0, 127, 70],
-                            [255, 0, 0],
-                            [255, 217, 38],
-                            [0, 135, 255],
-                            [165, 0, 165],
-                            [255, 167, 255],
-                            [0, 255, 255],
-                            [255, 96, 38],
-                            [142, 76, 0],
-                            [33, 0, 127],
-                            [0, 0, 0],
-                            [183, 183, 183],
-                        ],
-                        dtype=np.float,
-                    )
-                    / 255
-                )
-                colors = [colormap[i] for i in ground_truth]
-
-                reducer = umap.UMAP()
-                projected = reducer.fit_transform(embeds_subset)
-                plt.scatter(projected[:, 0], projected[:, 1], c=colors)
-                plt.gca().set_aspect("equal", "datalim")
-                plt.title(f"UMAP projection (step {step})")
-                plt.savefig(projection_fpath)
-                plt.close()
-
-                # Log to TensorBoard if available
-                if writer is not None:
-                    import PIL.Image
-
-                    image = PIL.Image.open(projection_fpath)
-                    writer.add_image(
-                        "umap_projection", np.array(image), step, dataformats="HWC"
-                    )
-            except ImportError:
-                print("UMAP not available for projections")
-
-        # Overwrite the latest version of the model
-        if save_every != 0 and step % save_every == 0:
-            print(f"Saving the model (step {step})")
-            torch.save(
-                {
-                    "step": step + 1,
-                    "model_state": model.state_dict(),
-                    "optimizer_state": optimizer.state_dict(),
-                },
-                state_fpath,
-            )
-
-        # Make a backup
-        if backup_every != 0 and step % backup_every == 0:
-            print(f"Making a backup (step {step})")
-            backup_dir.mkdir(exist_ok=True)
-            backup_fpath = backup_dir.joinpath(f"{run_id}_bak_{step:06d}.pt")
-            torch.save(
-                {
-                    "step": step + 1,
-                    "model_state": model.state_dict(),
-                    "optimizer_state": optimizer.state_dict(),
-                },
-                backup_fpath,
-            )
-
-        # profiler.tick("Extras (visualizations, saving)")
+        # Save model
+        save_model(
+            model,
+            optimizer,
+            state_fpath,
+            backup_dir,
+            run_id,
+            step,
+            save_every,
+            backup_every,
+        )
 
     # Close the writer
     if writer is not None:

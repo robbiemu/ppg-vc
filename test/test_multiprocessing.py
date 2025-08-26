@@ -29,10 +29,11 @@ def test_multiprocessing_import():
         _ = _preprocess_speaker_dirs_vox2
 
         print("✓ Successfully imported _preprocess_speaker_dirs_vox2")
-        return True
     except ImportError as e:
         print(f"✗ Failed to import _preprocess_speaker_dirs_vox2: {e}")
-        return False
+        raise AssertionError(
+            f"Failed to import _preprocess_speaker_dirs_vox2: {e}"
+        ) from e
 
 
 def test_multiprocessing_pool():
@@ -46,13 +47,14 @@ def test_multiprocessing_pool():
         expected = [1, 4, 9, 16]
         if result == expected:
             print("✓ Multiprocessing Pool works correctly")
-            return True
         else:
             print(f"✗ Multiprocessing Pool returned unexpected result: {result}")
-            return False
+            raise AssertionError(
+                f"Multiprocessing Pool returned unexpected result: {result}"
+            )
     except Exception as e:
         print(f"✗ Multiprocessing Pool test failed: {e}")
-        return False
+        raise AssertionError(f"Multiprocessing Pool test failed: {e}") from e
 
 
 def test_preprocess_function_source():
@@ -72,7 +74,9 @@ def test_preprocess_function_source():
             print("✓ _preprocess_speaker_dirs_vox2 uses multiprocessing")
         else:
             print("✗ _preprocess_speaker_dirs_vox2 does not use multiprocessing")
-            return False
+            raise AssertionError(
+                "_preprocess_speaker_dirs_vox2 does not use multiprocessing"
+            )
 
         # Check that it doesn't use any third-party multiprocessing libraries
         third_party_multiprocessing_libs = [
@@ -83,15 +87,16 @@ def test_preprocess_function_source():
         for lib in third_party_multiprocessing_libs:
             if lib in source:
                 print(f"✗ _preprocess_speaker_dirs_vox2 still uses {lib}")
-                return False
+                raise AssertionError(f"_preprocess_speaker_dirs_vox2 still uses {lib}")
 
         print(
             "✓ _preprocess_speaker_dirs_vox2 does not use third-party multiprocessing libraries"
         )
-        return True
     except Exception as e:
         print(f"✗ Failed to inspect _preprocess_speaker_dirs_vox2 source: {e}")
-        return False
+        raise AssertionError(
+            f"Failed to inspect _preprocess_speaker_dirs_vox2 source: {e}"
+        ) from e
 
 
 def main():
@@ -105,22 +110,11 @@ def main():
         test_preprocess_function_source,
     ]
 
-    passed = 0
-    total = len(tests)
-
     for test in tests:
-        if test():
-            passed += 1
+        test()
         print()
 
-    print(f"Results: {passed}/{total} tests passed")
-
-    if passed == total:
-        print("🎉 All tests passed! Multiprocessing implementation is correct.")
-        return 0
-    else:
-        print("❌ Some tests failed. Multiprocessing implementation needs fixing.")
-        return 1
+    print("🎉 All tests passed! Multiprocessing implementation is correct.")
 
 
 if __name__ == "__main__":

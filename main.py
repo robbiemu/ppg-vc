@@ -1,8 +1,8 @@
 #!/usr/bin/env python
 import argparse
+import logging
 import os
 import sys
-import logging
 
 import numpy as np
 import torch

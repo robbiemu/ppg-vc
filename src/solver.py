@@ -1,8 +1,8 @@
 import abc
+import logging
 import math
 import os
 import sys
-import logging
 
 import torch
 
@@ -208,7 +208,7 @@ class BaseSolver:
         """
         if not TENSORBOARD_AVAILABLE or self.log is None:
             return  # Skip logging if tensorboard is not available
-            
+
         # Add hyperparameters to TensorBoard
         self.log.add_hparams(hparams_dict, {})
 

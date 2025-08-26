@@ -3,14 +3,9 @@ from pathlib import Path
 import torch
 
 from speaker_encoder.config import get_config
-from speaker_encoder.data_objects import (
-    SpeakerVerificationDataLoader,
-    SpeakerVerificationDataset,
-)
-from speaker_encoder.model import SpeakerEncoder
+
 # Use our new TensorBoard implementation instead of Visdom
 from speaker_encoder.train_tensorboard import train as tensorboard_train
-from utils.profiler import Profiler
 
 # Get configuration
 config = get_config()

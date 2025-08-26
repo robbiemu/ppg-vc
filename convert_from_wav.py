@@ -1,14 +1,14 @@
 import argparse
 import glob
+import logging
 import os
 import time
 from pathlib import Path
-import logging
 
+import matplotlib.pyplot as plt
 import numpy as np
 import soundfile as sf
 import torch
-import matplotlib.pyplot as plt
 from tqdm import tqdm
 
 from conformer_ppg_model.build_ppg_model import load_ppg_model
@@ -38,28 +38,35 @@ def compute_spk_dvec(
 def diagnose_reference_audio(wav_path, min_duration=3.0):
     """Diagnose the reference audio for quality issues."""
     from speaker_encoder.audio import wav_to_frames
-    
+
     fpath = Path(wav_path)
     wav = preprocess_wav(fpath)
-    
+
     # Duration check
     duration = len(wav) / 16000  # assuming 16kHz
     if duration < min_duration:
-        logger.warning(f"Reference audio is too short: {duration:.2f}s < {min_duration}s")
-    
+        logger.warning(
+            f"Reference audio is too short: {duration:.2f}s < {min_duration}s"
+        )
+
     # Speech activity check
     try:
         from webrtcvad import Vad
+
         vad = Vad(2)  # Aggressiveness mode 2
         frames = wav_to_frames(wav, 30)  # 30ms frames
         speech_frames = sum(vad.is_speech(frame, 16000) for frame in frames)
         speech_ratio = speech_frames / len(frames) if len(frames) > 0 else 0
         if speech_ratio < 0.3:
-            logger.warning(f"Low speech activity in reference audio: {speech_ratio:.2%}")
+            logger.warning(
+                f"Low speech activity in reference audio: {speech_ratio:.2%}"
+            )
     except ImportError:
         logger.warning("WebRTC VAD not available for speech activity detection")
-    
-    logger.info(f"Reference audio diagnosis - Duration: {duration:.2f}s, Speech ratio: {speech_ratio:.2%}")
+
+    logger.info(
+        f"Reference audio diagnosis - Duration: {duration:.2f}s, Speech ratio: {speech_ratio:.2%}"
+    )
 
 
 def visualize_precomputation(
@@ -67,23 +74,23 @@ def visualize_precomputation(
 ):
     """Visualize the pre-computation steps."""
     fig, axes = plt.subplots(3, 1, figsize=(12, 8))
-    
+
     # Plot PPG
-    axes[0].imshow(ppg.T, aspect='auto', origin='lower')
-    axes[0].set_title(f'PPG - {src_fid}')
-    axes[0].set_ylabel('Phoneme')
-    
+    axes[0].imshow(ppg.T, aspect="auto", origin="lower")
+    axes[0].set_title(f"PPG - {src_fid}")
+    axes[0].set_ylabel("Phoneme")
+
     # Plot F0
-    axes[1].plot(lf0_uv[:, 0], label='Source F0')
-    axes[1].set_title(f'F0 Contour - {src_fid}')
-    axes[1].set_ylabel('Log F0')
+    axes[1].plot(lf0_uv[:, 0], label="Source F0")
+    axes[1].set_title(f"F0 Contour - {src_fid}")
+    axes[1].set_ylabel("Log F0")
     axes[1].legend()
-    
+
     # Plot reference d-vector (as heatmap)
-    axes[2].imshow(ref_wav.reshape(1, -1), aspect='auto', cmap='viridis')
-    axes[2].set_title(f'Reference Audio - {ref_fid}')
-    axes[2].set_ylabel('Amplitude')
-    
+    axes[2].imshow(ref_wav.reshape(1, -1), aspect="auto", cmap="viridis")
+    axes[2].set_title(f"Reference Audio - {ref_fid}")
+    axes[2].set_ylabel("Amplitude")
+
     plt.tight_layout()
     fig_path = os.path.join(output_dir, f"precomp_{src_fid}_ref_{ref_fid}.png")
     plt.savefig(fig_path)
@@ -92,7 +99,9 @@ def visualize_precomputation(
 
 
 def compute_speaker_similarity(
-    gen_wav_path, ref_dvec, weights_fpath="speaker_encoder/ckpt/pretrained_bak_5805000.pt"
+    gen_wav_path,
+    ref_dvec,
+    weights_fpath="speaker_encoder/ckpt/pretrained_bak_5805000.pt",
 ):
     """Compute cosine similarity between generated and reference speaker embeddings."""
     gen_dvec = compute_spk_dvec(gen_wav_path, weights_fpath)
@@ -105,14 +114,14 @@ def compute_speaker_similarity(
 def compute_f0_correlation(src_lf0_uv, gen_lf0_uv):
     """Compute Pearson correlation between source and generated F0."""
     from scipy.stats import pearsonr
-    
+
     # Only consider voiced frames
     src_voiced = src_lf0_uv[:, 1] > 0  # uv == 1 means voiced
     gen_voiced = gen_lf0_uv[:, 1] > 0
-    
+
     # Intersection of voiced frames
     both_voiced = src_voiced & gen_voiced
-    
+
     if np.sum(both_voiced) > 1:
         corr, _ = pearsonr(src_lf0_uv[both_voiced, 0], gen_lf0_uv[both_voiced, 0])
         return corr
@@ -200,10 +209,10 @@ def convert(args):
     # Data related
     ref_wav_path = args.ref_wav_path
     ref_fid = os.path.basename(ref_wav_path)[:-4]
-    
+
     # Diagnose reference audio
     diagnose_reference_audio(ref_wav_path)
-    
+
     ref_spk_dvec = compute_spk_dvec(ref_wav_path)
     ref_spk_dvec_tensor = torch.from_numpy(ref_spk_dvec).unsqueeze(0).to(device)
     ref_wav_tensor, _ = AudioProcessor.load_audio(ref_wav_path, target_sr=16000)
@@ -254,15 +263,21 @@ def convert(args):
         # continue
         y = hifigan_model(mel_pred.view(1, -1, 80).transpose(1, 2))
         sf.write(wav_fname, y.squeeze().cpu().numpy(), 24000, "PCM_16")
-        
+
         # Compute objective metrics
         speaker_sim = compute_speaker_similarity(wav_fname, ref_spk_dvec)
         logger.info(f"Speaker similarity for {src_fid}: {speaker_sim:.4f}")
-        
+
         # Visualize pre-computation if requested
-        if hasattr(args, 'visualize') and args.visualize:
+        if hasattr(args, "visualize") and args.visualize:
             visualize_precomputation(
-                src_wav, ref_wav, ppg.cpu().numpy(), lf0_uv, output_dir, src_fid, ref_fid
+                src_wav,
+                ref_wav,
+                ppg.cpu().numpy(),
+                lf0_uv,
+                output_dir,
+                src_fid,
+                ref_fid,
             )
 
     print("RTF:")
