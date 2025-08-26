@@ -201,6 +201,30 @@ Activate the virtual env py `source tools/venv/bin/activate`, then:
 ### Training
 - Please refer to `run.sh`
 
+### Monitoring Training with TensorBoard
+This project now uses TensorBoard for experiment monitoring and visualization, replacing the legacy Visdom implementation.
+
+To monitor training:
+```bash
+# Launch TensorBoard pointing to the log directory
+tensorboard --logdir log/
+
+# For remote access, specify host and port
+tensorboard --logdir log/ --host 0.0.0.0 --port 6006
+```
+
+TensorBoard logs include:
+- **Scalars**: Training and validation losses, learning rates, Equal Error Rates (EER)
+- **Images**: Attention alignments, spectrograms, UMAP projections
+- **Audio**: Sampled audio outputs during validation
+- **Hyperparameters**: Model configuration parameters for experiment comparison
+- **Graphs**: Model architecture visualization (coming soon)
+
+All training scripts automatically log to TensorBoard when the `training` optional dependencies are installed:
+```bash
+uv add --optional-group training
+```
+
 ## Citations
 If you use this repo for your research, please consider of citing the following related papers.
 ```

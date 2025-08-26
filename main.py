@@ -2,6 +2,7 @@
 import argparse
 import os
 import sys
+import logging
 
 import numpy as np
 import torch
@@ -12,6 +13,14 @@ from utils.load_yaml import HpsYaml, merge_dict
 
 # Load environment variables from .env file in the project root
 load_dotenv()
+
+# Configure logging
+log_format = "%(asctime)s - %(levelname)s - %(name)s - %(message)s"
+logging.basicConfig(
+    level=logging.INFO,
+    format=log_format,
+    stream=sys.stdout,  # Log to console
+)
 
 # For reproducibility, comment these may speed up training
 torch.backends.cudnn.deterministic = True

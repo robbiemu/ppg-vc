@@ -2,6 +2,7 @@ import abc
 import math
 import os
 import sys
+import logging
 
 import torch
 
@@ -16,6 +17,8 @@ except ImportError:
 
 from src.option import default_hparas
 from src.util import Timer, human_format
+
+logger = logging.getLogger(__name__)
 
 
 class BaseSolver:
@@ -155,9 +158,9 @@ class BaseSolver:
         if self.paras.verbose:
             if isinstance(msg, list):
                 for m in msg:
-                    print("[INFO]", m.ljust(100))
+                    logger.info(m)
             else:
-                print("[INFO]", msg.ljust(100))
+                logger.info(msg)
 
     def progress(self, msg):
         """Verbose function for updating progress on stdout (do not include newline)"""
@@ -190,8 +193,24 @@ class BaseSolver:
                 )
             elif "text" in log_name or "hyp" in log_name:
                 self.log.add_text(log_name, log_dict, self.step)
+            elif "audio" in log_name:
+                audio_data, sample_rate = log_dict
+                self.log.add_audio(
+                    log_name, audio_data, global_step=self.step, sample_rate=sample_rate
+                )
             else:
                 self.log.add_scalars(log_name, log_dict, self.step)
+
+    def log_hparams(self, hparams_dict):
+        """
+        Log hyperparameters to TensorBoard
+            hparams_dict - <dict> Dictionary of hyperparameters to log
+        """
+        if not TENSORBOARD_AVAILABLE or self.log is None:
+            return  # Skip logging if tensorboard is not available
+            
+        # Add hyperparameters to TensorBoard
+        self.log.add_hparams(hparams_dict, {})
 
     def optimize_model_with_compile(self):
         """
