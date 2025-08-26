@@ -1,30 +1,28 @@
-import time
-import sys
-import os
 import argparse
-import torch
-import numpy as np
 import glob
+import os
+import time
 from pathlib import Path
+
+import numpy as np
+import soundfile as sf
+import torch
 from tqdm import tqdm
+
 from conformer_ppg_model.build_ppg_model import load_ppg_model
-from src.mel_decoder_mol_encAddlf0 import MelDecoderMOL
-from src.mel_decoder_lsa import MelDecoderLSA
-from src.rnn_ppg2mel import BiRnnPpg2MelModel
+from speaker_encoder.audio import preprocess_wav
+from speaker_encoder.voice_encoder import SpeakerEncoder
+from src import build_model
 from src.audio_processing import AudioProcessor
+from src.rnn_ppg2mel import BiRnnPpg2MelModel
 from utils.f0_utils import get_cont_lf0
 from utils.load_yaml import HpsYaml
-import soundfile as sf
-
 from vocoders.hifigan_model import load_hifigan_generator
-
-from speaker_encoder.voice_encoder import SpeakerEncoder
-from speaker_encoder.audio import preprocess_wav
-from src import build_model
 
 
 def compute_spk_dvec(
-    wav_path, weights_fpath="speaker_encoder/ckpt/pretrained_bak_5805000.pt",
+    wav_path,
+    weights_fpath="speaker_encoder/ckpt/pretrained_bak_5805000.pt",
 ):
     fpath = Path(wav_path)
     wav = preprocess_wav(fpath)
@@ -37,6 +35,7 @@ def compute_f0(wav, sr=16000, frame_period=10.0):
     """Compute f0 from wav using torchaudio.functional.detect_pitch_frequency."""
     # Import here to use the updated function from utils
     from utils.f0_utils import compute_f0 as torchaudio_compute_f0
+
     return torchaudio_compute_f0(wav, sr, frame_period)
 
 
@@ -44,7 +43,7 @@ def compute_mean_std(lf0):
     nonzero_indices = np.nonzero(lf0)
     mean = np.mean(lf0[nonzero_indices])
     std = np.std(lf0[nonzero_indices])
-    return mean, std 
+    return mean, std
 
 
 def f02lf0(f0):
@@ -55,8 +54,8 @@ def f02lf0(f0):
 
 
 def get_converted_lf0uv(
-    wav, 
-    lf0_mean_trg, 
+    wav,
+    lf0_mean_trg,
     lf0_std_trg,
     convert=True,
 ):
@@ -68,12 +67,14 @@ def get_converted_lf0uv(
 
     lf0_src = f02lf0(f0_src)
     lf0_mean_src, lf0_std_src = compute_mean_std(lf0_src)
-    
+
     lf0_vc = lf0_src.copy()
-    lf0_vc[lf0_src > 0.0] = (lf0_src[lf0_src > 0.0] - lf0_mean_src) / lf0_std_src * lf0_std_trg + lf0_mean_trg
+    lf0_vc[lf0_src > 0.0] = (
+        lf0_src[lf0_src > 0.0] - lf0_mean_src
+    ) / lf0_std_src * lf0_std_trg + lf0_mean_trg
     f0_vc = lf0_vc.copy()
     f0_vc[lf0_src > 0.0] = np.exp(lf0_vc[lf0_src > 0.0])
-    
+
     uv, cont_lf0_vc = get_cont_lf0(f0_vc)
     lf0_uv = np.concatenate([cont_lf0_vc[:, np.newaxis], uv[:, np.newaxis]], axis=1)
     return lf0_uv
@@ -81,10 +82,8 @@ def get_converted_lf0uv(
 
 def build_ppg2mel_model(model_config, model_file, device):
     model_class = build_model(model_config["model_name"])
-    ppg2mel_model = model_class(
-        **model_config["model"]
-    ).to(device)
-    ckpt = torch.load(model_file, map_location=device)
+    ppg2mel_model = model_class(**model_config["model"]).to(device)
+    ckpt = torch.load(model_file, map_location=device, weights_only=True)
     ppg2mel_model.load_state_dict(ckpt["model"])
     ppg2mel_model.eval()
     return ppg2mel_model
@@ -92,8 +91,8 @@ def build_ppg2mel_model(model_config, model_file, device):
 
 @torch.no_grad()
 def convert(args):
-    device = 'cuda'
-    ppg2mel_config = HpsYaml(args.ppg2mel_model_train_config) 
+    device = "cuda"
+    ppg2mel_config = HpsYaml(args.ppg2mel_model_train_config)
     output_dir = args.output_dir
     os.makedirs(output_dir, exist_ok=True)
 
@@ -102,13 +101,13 @@ def convert(args):
     # Build models
     print("Load PPG-model, PPG2Mel-model, Vocoder-model...")
     ppg_model = load_ppg_model(
-        './conformer_ppg_model/en_conformer_ctc_att/config.yaml', 
-        './conformer_ppg_model/en_conformer_ctc_att/24epoch.pth',
+        "./conformer_ppg_model/en_conformer_ctc_att/config.yaml",
+        "./conformer_ppg_model/en_conformer_ctc_att/24epoch.pth",
         device,
     )
-    ppg2mel_model = build_ppg2mel_model(ppg2mel_config, args.ppg2mel_model_file, device) 
+    ppg2mel_model = build_ppg2mel_model(ppg2mel_config, args.ppg2mel_model_file, device)
     hifigan_model = load_hifigan_generator(device)
-    
+
     # Data related
     ref_wav_path = args.ref_wav_path
     ref_fid = os.path.basename(ref_wav_path)[:-4]
@@ -117,10 +116,10 @@ def convert(args):
     ref_wav_tensor, _ = AudioProcessor.load_audio(ref_wav_path, target_sr=16000)
     ref_wav = ref_wav_tensor.squeeze().cpu().numpy()
     ref_lf0_mean, ref_lf0_std = compute_mean_std(f02lf0(compute_f0(ref_wav)))
-    
+
     source_file_list = sorted(glob.glob(f"{args.src_wav_dir}/*.wav"))
     print(f"Number of source utterances: {len(source_file_list)}.")
-    
+
     total_rtf = 0.0
     cnt = 0
     for src_wav_path in tqdm(source_file_list):
@@ -136,11 +135,11 @@ def convert(args):
 
         ppg = ppg[:, :min_len]
         lf0_uv = lf0_uv[:min_len]
-        
+
         start = time.time()
         if isinstance(ppg2mel_model, BiRnnPpg2MelModel):
             ppg_length = torch.LongTensor([ppg.shape[1]]).to(device)
-            logf0_uv=torch.from_numpy(lf0_uv).unsqueeze(0).float().to(device)
+            logf0_uv = torch.from_numpy(lf0_uv).unsqueeze(0).float().to(device)
             mel_pred = ppg2mel_model(ppg, ppg_length, logf0_uv, ref_spk_dvec)
         else:
             _, mel_pred, att_ws = ppg2mel_model.inference(
@@ -150,9 +149,9 @@ def convert(args):
                 use_stop_tokens=True,
             )
         # if ppg2mel_config.data.min_max_norm_mel:
-            # mel_min = ppg2mel_config.data.mel_min
-            # mel_max = ppg2mel_config.data.mel_max
-            # mel_pred = (mel_pred + 4.0) / 8.0 * (mel_max - mel_min) + mel_min
+        # mel_min = ppg2mel_config.data.mel_min
+        # mel_max = ppg2mel_config.data.mel_max
+        # mel_pred = (mel_pred + 4.0) / 8.0 * (mel_max - mel_min) + mel_min
         src_fid = os.path.basename(src_wav_path)[:-4]
         wav_fname = f"{output_dir}/vc_{src_fid}_ref_{ref_fid}_step{step}.wav"
         mel_len = mel_pred.shape[0]
@@ -162,7 +161,7 @@ def convert(args):
         # continue
         y = hifigan_model(mel_pred.view(1, -1, 80).transpose(1, 2))
         sf.write(wav_fname, y.squeeze().cpu().numpy(), 24000, "PCM_16")
-    
+
     print("RTF:")
     print(total_rtf / cnt)
 
@@ -183,26 +182,29 @@ def get_parser():
         help="Reference wave file path.",
     )
     parser.add_argument(
-        "--ppg2mel_model_train_config", "-c",
+        "--ppg2mel_model_train_config",
+        "-c",
         type=str,
         default=None,
         required=True,
         help="Training config file (yaml file)",
     )
     parser.add_argument(
-        "--ppg2mel_model_file", "-m",
+        "--ppg2mel_model_file",
+        "-m",
         type=str,
         default=None,
         required=True,
-        help="ppg2mel model checkpoint file path"
+        help="ppg2mel model checkpoint file path",
     )
     parser.add_argument(
-        "--output_dir", "-o",
+        "--output_dir",
+        "-o",
         type=str,
         default="vc_gens_vctk_oneshot",
-        help="Output folder to save the converted wave."
+        help="Output folder to save the converted wave.",
     )
-    
+
     return parser
 
 

@@ -1,5 +1,3 @@
-from typing import Tuple
-
 import torch
 
 from .nets_utils import make_pad_mask
@@ -7,7 +5,10 @@ from .nets_utils import make_pad_mask
 
 class UtteranceMVN(torch.nn.Module):
     def __init__(
-        self, norm_means: bool = True, norm_vars: bool = False, eps: float = 1.0e-20,
+        self,
+        norm_means: bool = True,
+        norm_vars: bool = False,
+        eps: float = 1.0e-20,
     ):
         super().__init__()
         self.norm_means = norm_means
@@ -19,7 +20,7 @@ class UtteranceMVN(torch.nn.Module):
 
     def forward(
         self, x: torch.Tensor, ilens: torch.Tensor = None
-    ) -> Tuple[torch.Tensor, torch.Tensor]:
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         """Forward function
 
         Args:
@@ -42,7 +43,7 @@ def utterance_mvn(
     norm_means: bool = True,
     norm_vars: bool = False,
     eps: float = 1.0e-20,
-) -> Tuple[torch.Tensor, torch.Tensor]:
+) -> tuple[torch.Tensor, torch.Tensor]:
     """Apply utterance mean and variance normalization
 
     Args:

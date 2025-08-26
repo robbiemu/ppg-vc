@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 
 # Copyright 2019 Shigeki Karita
 #  Apache 2.0  (http://www.apache.org/licenses/LICENSE-2.0)
@@ -7,25 +6,25 @@
 """Encoder definition."""
 
 import logging
-import torch
-from typing import Callable
-from typing import Collection
-from typing import Dict
-from typing import List
-from typing import Optional
-from typing import Tuple
 
-from .convolution import ConvolutionModule
-from .encoder_layer import EncoderLayer
-from ..nets_utils import get_activation, make_pad_mask
-from .vgg import VGG2L
+import torch
+
+from conformer_ppg_model.nets_utils import get_activation, make_pad_mask
+
 from .attention import MultiHeadedAttention, RelPositionMultiHeadedAttention
-from .embedding import PositionalEncoding, ScaledPositionalEncoding, RelPositionalEncoding
+from .convolution import ConvolutionModule
+from .embedding import (
+    PositionalEncoding,
+    RelPositionalEncoding,
+    ScaledPositionalEncoding,
+)
+from .encoder_layer import EncoderLayer
 from .layer_norm import LayerNorm
 from .multi_layer_conv import Conv1dLinear, MultiLayeredConv1d
 from .positionwise_feed_forward import PositionwiseFeedForward
 from .repeat import repeat
 from .subsampling import Conv2dNoSubsampling, Conv2dSubsampling
+from .vgg import VGG2L
 
 
 class ConformerEncoder(torch.nn.Module):
@@ -83,23 +82,102 @@ class ConformerEncoder(torch.nn.Module):
     ):
         """Construct an Encoder object."""
         super().__init__()
-        
+
         self._output_size = attention_dim
         idim = input_size
 
         activation = get_activation(activation_type)
+
+        # Build components using helper methods
+        pos_enc_class = self._get_positional_encoding_class(
+            pos_enc_layer_type, selfattention_layer_type
+        )
+
+        self.embed = self._build_embedding_layer(
+            input_layer,
+            idim,
+            attention_dim,
+            dropout_rate,
+            positional_dropout_rate,
+            pos_enc_class,
+            no_subsample,
+            subsample_by_2,
+            padding_idx,
+        )
+
+        self.normalize_before = normalize_before
+
+        positionwise_layer, positionwise_layer_args = self._build_positionwise_layer(
+            positionwise_layer_type,
+            attention_dim,
+            linear_units,
+            positionwise_conv_kernel_size,
+            dropout_rate,
+            activation,
+        )
+
+        encoder_selfattn_layer, encoder_selfattn_layer_args = (
+            self._build_attention_layer(
+                selfattention_layer_type,
+                pos_enc_layer_type,
+                attention_heads,
+                attention_dim,
+                attention_dropout_rate,
+            )
+        )
+
+        convolution_layer, convolution_layer_args = self._build_convolution_layer(
+            use_cnn_module, attention_dim, cnn_module_kernel, activation
+        )
+
+        self.encoders = self._build_encoder_layers(
+            num_blocks,
+            attention_dim,
+            encoder_selfattn_layer,
+            encoder_selfattn_layer_args,
+            positionwise_layer,
+            positionwise_layer_args,
+            macaron_style,
+            use_cnn_module,
+            convolution_layer,
+            convolution_layer_args,
+            dropout_rate,
+            normalize_before,
+            concat_after,
+        )
+
+        if self.normalize_before:
+            self.after_norm = LayerNorm(attention_dim)
+
+    def _get_positional_encoding_class(
+        self, pos_enc_layer_type, selfattention_layer_type
+    ):
+        """Get the appropriate positional encoding class based on type."""
         if pos_enc_layer_type == "abs_pos":
-            pos_enc_class = PositionalEncoding
+            return PositionalEncoding
         elif pos_enc_layer_type == "scaled_abs_pos":
-            pos_enc_class = ScaledPositionalEncoding
+            return ScaledPositionalEncoding
         elif pos_enc_layer_type == "rel_pos":
             assert selfattention_layer_type == "rel_selfattn"
-            pos_enc_class = RelPositionalEncoding
+            return RelPositionalEncoding
         else:
             raise ValueError("unknown pos_enc_layer: " + pos_enc_layer_type)
 
+    def _build_embedding_layer(
+        self,
+        input_layer,
+        idim,
+        attention_dim,
+        dropout_rate,
+        positional_dropout_rate,
+        pos_enc_class,
+        no_subsample,
+        subsample_by_2,
+        padding_idx,
+    ):
+        """Build the embedding layer based on the specified input layer type."""
         if input_layer == "linear":
-            self.embed = torch.nn.Sequential(
+            return torch.nn.Sequential(
                 torch.nn.Linear(idim, attention_dim),
                 torch.nn.LayerNorm(attention_dim),
                 torch.nn.Dropout(dropout_rate),
@@ -108,14 +186,14 @@ class ConformerEncoder(torch.nn.Module):
         elif input_layer == "conv2d":
             logging.info("Encoder input layer type: conv2d")
             if no_subsample:
-                self.embed = Conv2dNoSubsampling(
+                return Conv2dNoSubsampling(
                     idim,
                     attention_dim,
                     dropout_rate,
                     pos_enc_class(attention_dim, positional_dropout_rate),
                 )
             else:
-                self.embed = Conv2dSubsampling(
+                return Conv2dSubsampling(
                     idim,
                     attention_dim,
                     dropout_rate,
@@ -123,24 +201,34 @@ class ConformerEncoder(torch.nn.Module):
                     subsample_by_2,  # NOTE(Sx): added by songxiang
                 )
         elif input_layer == "vgg2l":
-            self.embed = VGG2L(idim, attention_dim)
+            return VGG2L(idim, attention_dim)
         elif input_layer == "embed":
-            self.embed = torch.nn.Sequential(
+            return torch.nn.Sequential(
                 torch.nn.Embedding(idim, attention_dim, padding_idx=padding_idx),
                 pos_enc_class(attention_dim, positional_dropout_rate),
             )
         elif isinstance(input_layer, torch.nn.Module):
-            self.embed = torch.nn.Sequential(
+            return torch.nn.Sequential(
                 input_layer,
                 pos_enc_class(attention_dim, positional_dropout_rate),
             )
         elif input_layer is None:
-            self.embed = torch.nn.Sequential(
+            return torch.nn.Sequential(
                 pos_enc_class(attention_dim, positional_dropout_rate)
             )
         else:
             raise ValueError("unknown input_layer: " + input_layer)
-        self.normalize_before = normalize_before
+
+    def _build_positionwise_layer(
+        self,
+        positionwise_layer_type,
+        attention_dim,
+        linear_units,
+        positionwise_conv_kernel_size,
+        dropout_rate,
+        activation,
+    ):
+        """Build the position-wise layer based on type."""
         if positionwise_layer_type == "linear":
             positionwise_layer = PositionwiseFeedForward
             positionwise_layer_args = (
@@ -168,6 +256,17 @@ class ConformerEncoder(torch.nn.Module):
         else:
             raise NotImplementedError("Support only linear or conv1d.")
 
+        return positionwise_layer, positionwise_layer_args
+
+    def _build_attention_layer(
+        self,
+        selfattention_layer_type,
+        pos_enc_layer_type,
+        attention_heads,
+        attention_dim,
+        attention_dropout_rate,
+    ):
+        """Build the attention layer based on type."""
         if selfattention_layer_type == "selfattn":
             logging.info("encoder self-attention layer type = self-attention")
             encoder_selfattn_layer = MultiHeadedAttention
@@ -187,10 +286,34 @@ class ConformerEncoder(torch.nn.Module):
         else:
             raise ValueError("unknown encoder_attn_layer: " + selfattention_layer_type)
 
+        return encoder_selfattn_layer, encoder_selfattn_layer_args
+
+    def _build_convolution_layer(
+        self, use_cnn_module, attention_dim, cnn_module_kernel, activation
+    ):
+        """Build the convolution layer."""
         convolution_layer = ConvolutionModule
         convolution_layer_args = (attention_dim, cnn_module_kernel, activation)
+        return convolution_layer, convolution_layer_args
 
-        self.encoders = repeat(
+    def _build_encoder_layers(
+        self,
+        num_blocks,
+        attention_dim,
+        encoder_selfattn_layer,
+        encoder_selfattn_layer_args,
+        positionwise_layer,
+        positionwise_layer_args,
+        macaron_style,
+        use_cnn_module,
+        convolution_layer,
+        convolution_layer_args,
+        dropout_rate,
+        normalize_before,
+        concat_after,
+    ):
+        """Build the encoder layers."""
+        return repeat(
             num_blocks,
             lambda lnum: EncoderLayer(
                 attention_dim,
@@ -203,18 +326,16 @@ class ConformerEncoder(torch.nn.Module):
                 concat_after,
             ),
         )
-        if self.normalize_before:
-            self.after_norm = LayerNorm(attention_dim)
-    
+
     def output_size(self) -> int:
-        return self._output_size 
-    
+        return self._output_size
+
     def forward(
         self,
         xs_pad: torch.Tensor,
         ilens: torch.Tensor,
         prev_states: torch.Tensor = None,
-    ) -> Tuple[torch.Tensor, torch.Tensor, Optional[torch.Tensor]]:
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
         """
         Args:
             xs_pad: input tensor (B, L, D)
@@ -225,7 +346,7 @@ class ConformerEncoder(torch.nn.Module):
         """
         masks = (~make_pad_mask(ilens)[:, None, :]).to(xs_pad.device)
 
-        if isinstance(self.embed, (Conv2dSubsampling, Conv2dNoSubsampling, VGG2L)):
+        if isinstance(self.embed, Conv2dSubsampling | Conv2dNoSubsampling | VGG2L):
             # print(xs_pad.shape)
             xs_pad, masks = self.embed(xs_pad, masks)
             # print(xs_pad[0].size())
@@ -239,24 +360,24 @@ class ConformerEncoder(torch.nn.Module):
             xs_pad = self.after_norm(xs_pad)
         olens = masks.squeeze(1).sum(1)
         return xs_pad, olens, None
-    
+
     # def forward(self, xs, masks):
-        # """Encode input sequence.
+    # """Encode input sequence.
 
-        # :param torch.Tensor xs: input tensor
-        # :param torch.Tensor masks: input mask
-        # :return: position embedded tensor and mask
-        # :rtype Tuple[torch.Tensor, torch.Tensor]:
-        # """
-        # if isinstance(self.embed, (Conv2dSubsampling, VGG2L)):
-            # xs, masks = self.embed(xs, masks)
-        # else:
-            # xs = self.embed(xs)
+    # :param torch.Tensor xs: input tensor
+    # :param torch.Tensor masks: input mask
+    # :return: position embedded tensor and mask
+    # :rtype Tuple[torch.Tensor, torch.Tensor]:
+    # """
+    # if isinstance(self.embed, (Conv2dSubsampling, VGG2L)):
+    # xs, masks = self.embed(xs, masks)
+    # else:
+    # xs = self.embed(xs)
 
-        # xs, masks = self.encoders(xs, masks)
-        # if isinstance(xs, tuple):
-            # xs = xs[0]
+    # xs, masks = self.encoders(xs, masks)
+    # if isinstance(xs, tuple):
+    # xs = xs[0]
 
-        # if self.normalize_before:
-            # xs = self.after_norm(xs)
-        # return xs, masks
+    # if self.normalize_before:
+    # xs = self.after_norm(xs)
+    # return xs, masks

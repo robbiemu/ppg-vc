@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+#
+# Pre-commit hook for PPG-VC project
+#
+
+set -e  # Exit on any error
+
+echo "Running pre-commit checks..."
+
+# Run Ruff for linting and import sorting
+echo "Running Ruff..."
+ruff check .
+
+# Run Black for code formatting
+echo "Running Black..."
+black --check .
+
+# Run MyPy for type checking (optional - does not block commits)
+echo "Running MyPy (optional - does not block commits)..."
+if mypy .; then
+    echo "MyPy: No type issues found"
+else
+    echo "MyPy: Type issues found (but commit will proceed as MyPy is optional)"
+fi
+
+# Run Bandit for security checks
+echo "Running Bandit..."
+bandit -c .bandit -r .
+
+echo "All required pre-commit checks passed!"

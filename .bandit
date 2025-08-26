@@ -1,0 +1,27 @@
+---
+# Skip specific test IDs
+skips: ["B101"]
+
+# Only run specific test IDs (uncomment to limit tests)
+# tests = B101,B102,B301
+
+# Exclude directories
+exclude_dirs: [".venv", ".git", ".mypy_cache", ".ruff_cache", "tests"]
+
+# Set the number of lines of context to include (default 3)
+# number = 3
+
+# Set severity level (LOW, MEDIUM, HIGH)
+# severity = LOW
+
+# Set confidence level (LOW, MEDIUM, HIGH)
+# confidence = LOW
+
+# Format output (txt, json, csv, custom)
+# format = txt
+
+# Output file to write report to (default stdout)
+# output = bandit-report.txt
+
+# Message format (default {abspath}:{line}: {test_id}[bandit]: {severity}: {msg})
+# msg_template = {abspath}:{line}: {test_id}[bandit]: {severity}: {msg}

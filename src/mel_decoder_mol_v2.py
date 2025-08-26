@@ -3,40 +3,35 @@
 # Copyright 2020 Songxiang Liu
 # Apache 2.0
 
-from typing import Dict
-from typing import Tuple
-from typing import List
 
+import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from typeguard import check_argument_types
 
-import math
-import numpy as np
-
 from .abs_model import AbsMelDecoder
-from .basic_layers import Linear, Conv1d
-from .rnn_decoder_mol import Decoder
 from .cnn_postnet import Postnet
+from .rnn_decoder_mol import Decoder
 from .vc_utils import get_mask_from_lengths
 
 
 class MelDecoderMOLv2(AbsMelDecoder):
     """Use an encoder to preprocess ppg."""
+
     def __init__(
         self,
         num_speakers: int,
         spk_embed_dim: int,
         bottle_neck_feature_dim: int,
         encoder_dim: int = 256,
-        encoder_downsample_rates: List = [2, 2],
+        encoder_downsample_rates: list = None,
         attention_rnn_dim: int = 512,
         attention_dim: int = 512,
         decoder_rnn_dim: int = 512,
         num_decoder_rnn_layer: int = 1,
         concat_context_to_last: bool = True,
-        prenet_dims: List = [256, 128],
+        prenet_dims: list = None,
         prenet_dropout: float = 0.5,
         num_mixtures: int = 5,
         frames_per_step: int = 2,
@@ -45,70 +40,72 @@ class MelDecoderMOLv2(AbsMelDecoder):
         mask_padding: bool = True,
         use_spk_dvec: bool = False,
     ):
+        if prenet_dims is None:
+            prenet_dims = [256, 128]
+        if encoder_downsample_rates is None:
+            encoder_downsample_rates = [2, 2]
         assert check_argument_types()
         super().__init__()
-        
+
         self.mask_padding = mask_padding
         self.bottle_neck_feature_dim = bottle_neck_feature_dim
         self.num_mels = 80
-        self.encoder_down_factor=np.cumprod(encoder_downsample_rates)[-1]
+        self.encoder_down_factor = np.cumprod(encoder_downsample_rates)[-1]
         self.frames_per_step = frames_per_step
-        self.multi_speaker = True if num_speakers > 1 or self.use_spk_dvec else False
+        self.multi_speaker = bool(num_speakers > 1 or self.use_spk_dvec)
         self.use_spk_dvec = use_spk_dvec
 
         input_dim = bottle_neck_feature_dim
-        
+
         # Downsampling convolution
         self.bnf_prenet = torch.nn.Sequential(
             torch.nn.Conv1d(input_dim, encoder_dim, kernel_size=1, bias=False),
             torch.nn.LeakyReLU(0.1),
-
             torch.nn.InstanceNorm1d(encoder_dim, affine=False),
             torch.nn.Conv1d(
-                encoder_dim, encoder_dim, 
-                kernel_size=2*encoder_downsample_rates[0], 
-                stride=encoder_downsample_rates[0], 
-                padding=encoder_downsample_rates[0]//2,
+                encoder_dim,
+                encoder_dim,
+                kernel_size=2 * encoder_downsample_rates[0],
+                stride=encoder_downsample_rates[0],
+                padding=encoder_downsample_rates[0] // 2,
             ),
             torch.nn.LeakyReLU(0.1),
-            
             torch.nn.InstanceNorm1d(encoder_dim, affine=False),
             torch.nn.Conv1d(
-                encoder_dim, encoder_dim, 
-                kernel_size=2*encoder_downsample_rates[1], 
-                stride=encoder_downsample_rates[1], 
-                padding=encoder_downsample_rates[1]//2,
+                encoder_dim,
+                encoder_dim,
+                kernel_size=2 * encoder_downsample_rates[1],
+                stride=encoder_downsample_rates[1],
+                padding=encoder_downsample_rates[1] // 2,
             ),
             torch.nn.LeakyReLU(0.1),
-
             torch.nn.InstanceNorm1d(encoder_dim, affine=False),
         )
         decoder_enc_dim = encoder_dim
         self.pitch_convs = torch.nn.Sequential(
             torch.nn.Conv1d(2, encoder_dim, kernel_size=1, bias=False),
             torch.nn.LeakyReLU(0.1),
-
             torch.nn.InstanceNorm1d(encoder_dim, affine=False),
             torch.nn.Conv1d(
-                encoder_dim, encoder_dim, 
-                kernel_size=2*encoder_downsample_rates[0], 
-                stride=encoder_downsample_rates[0], 
-                padding=encoder_downsample_rates[0]//2,
+                encoder_dim,
+                encoder_dim,
+                kernel_size=2 * encoder_downsample_rates[0],
+                stride=encoder_downsample_rates[0],
+                padding=encoder_downsample_rates[0] // 2,
             ),
             torch.nn.LeakyReLU(0.1),
-            
             torch.nn.InstanceNorm1d(encoder_dim, affine=False),
             torch.nn.Conv1d(
-                encoder_dim, encoder_dim, 
-                kernel_size=2*encoder_downsample_rates[1], 
-                stride=encoder_downsample_rates[1], 
-                padding=encoder_downsample_rates[1]//2,
+                encoder_dim,
+                encoder_dim,
+                kernel_size=2 * encoder_downsample_rates[1],
+                stride=encoder_downsample_rates[1],
+                padding=encoder_downsample_rates[1] // 2,
             ),
             torch.nn.LeakyReLU(0.1),
-
             torch.nn.InstanceNorm1d(encoder_dim, affine=False),
         )
-        
+
         if self.multi_speaker:
             if not self.use_spk_dvec:
                 self.speaker_embedding_table = nn.Embedding(num_speakers, spk_embed_dim)
@@ -131,7 +128,7 @@ class MelDecoderMOLv2(AbsMelDecoder):
 
         # Mel-Spec Postnet: some residual CNN layers
         self.postnet = Postnet()
-    
+
     def parse_output(self, outputs, output_lengths=None):
         if self.mask_padding and output_lengths is not None:
             mask = ~get_mask_from_lengths(output_lengths, outputs[0].size(1))
@@ -156,31 +153,41 @@ class MelDecoderMOLv2(AbsMelDecoder):
         ).transpose(1, 2)
         logf0_uv = self.pitch_convs(logf0_uv.transpose(1, 2)).transpose(1, 2)
         decoder_inputs = decoder_inputs + logf0_uv
-            
+
         if self.multi_speaker:
             assert spembs is not None
             if not self.use_spk_dvec:
                 spk_embeds = self.speaker_embedding_table(spembs)
-                spk_embeds = F.normalize(
-                    spk_embeds).unsqueeze(1).expand(-1, decoder_inputs.size(1), -1)
+                spk_embeds = (
+                    F.normalize(spk_embeds)
+                    .unsqueeze(1)
+                    .expand(-1, decoder_inputs.size(1), -1)
+                )
             else:
-                spk_embeds = F.normalize(
-                    spembs).unsqueeze(1).expand(-1, decoder_inputs.size(1), -1)
+                spk_embeds = (
+                    F.normalize(spembs)
+                    .unsqueeze(1)
+                    .expand(-1, decoder_inputs.size(1), -1)
+                )
             decoder_inputs = torch.cat([decoder_inputs, spk_embeds], dim=-1)
             decoder_inputs = self.reduce_proj(decoder_inputs)
-        
+
         # (B, num_mels, T_dec)
         mel_outputs, predicted_stop, alignments = self.decoder(
-            decoder_inputs, speech, feature_lengths//int(self.encoder_down_factor))
+            decoder_inputs, speech, feature_lengths // int(self.encoder_down_factor)
+        )
         ## Post-processing
         mel_outputs_postnet = self.postnet(mel_outputs.transpose(1, 2)).transpose(1, 2)
         mel_outputs_postnet = mel_outputs + mel_outputs_postnet
-        if output_att_ws: 
+        if output_att_ws:
             return self.parse_output(
-                [mel_outputs, mel_outputs_postnet, predicted_stop, alignments], speech_lengths)
+                [mel_outputs, mel_outputs_postnet, predicted_stop, alignments],
+                speech_lengths,
+            )
         else:
             return self.parse_output(
-                [mel_outputs, mel_outputs_postnet, predicted_stop], speech_lengths)
+                [mel_outputs, mel_outputs_postnet, predicted_stop], speech_lengths
+            )
 
         # return mel_outputs, mel_outputs_postnet
 
@@ -191,32 +198,44 @@ class MelDecoderMOLv2(AbsMelDecoder):
         spembs: torch.Tensor = None,
         use_stop_tokens: bool = True,
     ):
-        decoder_inputs = self.bnf_prenet(bottle_neck_features.transpose(1, 2)).transpose(1, 2)
+        decoder_inputs = self.bnf_prenet(
+            bottle_neck_features.transpose(1, 2)
+        ).transpose(1, 2)
         logf0_uv = self.pitch_convs(logf0_uv.transpose(1, 2)).transpose(1, 2)
         decoder_inputs = decoder_inputs + logf0_uv
         if self.multi_speaker:
             assert spembs is not None
             # spk_embeds = self.speaker_embedding_table(spembs)
             # spk_embeds = F.normalize(
-                # spk_embeds).unsqueeze(1).expand(-1, bottle_neck_features.size(1), -1)
+            # spk_embeds).unsqueeze(1).expand(-1, bottle_neck_features.size(1), -1)
             if not self.use_spk_dvec:
                 spk_embeds = self.speaker_embedding_table(spembs)
-                spk_embeds = F.normalize(
-                    spk_embeds).unsqueeze(1).expand(-1, decoder_inputs.size(1), -1)
+                spk_embeds = (
+                    F.normalize(spk_embeds)
+                    .unsqueeze(1)
+                    .expand(-1, decoder_inputs.size(1), -1)
+                )
             else:
-                spk_embeds = F.normalize(
-                    spembs).unsqueeze(1).expand(-1, decoder_inputs.size(1), -1)
+                spk_embeds = (
+                    F.normalize(spembs)
+                    .unsqueeze(1)
+                    .expand(-1, decoder_inputs.size(1), -1)
+                )
             bottle_neck_features = torch.cat([decoder_inputs, spk_embeds], dim=-1)
             bottle_neck_features = self.reduce_proj(bottle_neck_features)
 
         ## Decoder
         if bottle_neck_features.size(0) > 1:
-            mel_outputs, alignments = self.decoder.inference_batched(bottle_neck_features)
+            mel_outputs, alignments = self.decoder.inference_batched(
+                bottle_neck_features
+            )
         else:
-            mel_outputs, alignments = self.decoder.inference(bottle_neck_features,)
+            mel_outputs, alignments = self.decoder.inference(
+                bottle_neck_features,
+            )
         ## Post-processing
         mel_outputs_postnet = self.postnet(mel_outputs.transpose(1, 2)).transpose(1, 2)
         mel_outputs_postnet = mel_outputs + mel_outputs_postnet
         # outputs = mel_outputs_postnet[0]
-        
+
         return mel_outputs[0], mel_outputs_postnet[0], alignments[0]

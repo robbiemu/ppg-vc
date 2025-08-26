@@ -22,7 +22,6 @@ dependencies = [
     "soundfile",  # For audio output in convert_from_wav.py
     "torch-yin",  # YIN F0 extraction algorithm in PyTorch
     "python-dotenv",  # For environment variable management
-    "humanfriendly",  # Required by conformer_ppg_model/frontend.py
 ]
 
 [project.optional-dependencies]
@@ -36,7 +35,9 @@ dev = [
     "tensorboard>=2.14.0",
     "pytest>=7.0.0",
     "black>=23.0.0",
-    "isort>=5.12.0",
+    "ruff>=0.1.0",
+    "mypy>=1.0.0",
+    "bandit>=1.7.0",
 ]
 
 [tool.uv]

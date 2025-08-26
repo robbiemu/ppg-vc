@@ -1,7 +1,7 @@
+from .mel_decoder_lsa import MelDecoderLSA
 from .mel_decoder_mol_encAddlf0 import MelDecoderMOL
 from .mel_decoder_mol_v2 import MelDecoderMOLv2
 from .rnn_ppg2mel import BiRnnPpg2MelModel
-from .mel_decoder_lsa import MelDecoderLSA
 
 
 def build_model(model_name: str):

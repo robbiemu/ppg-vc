@@ -1,7 +1,6 @@
-import librosa
 import numpy as np
 import torch
-from typing import Tuple
+import torchaudio.functional as F
 
 from .nets_utils import make_pad_mask
 
@@ -40,24 +39,32 @@ class LogMel(torch.nn.Module):
 
         fmin = 0 if fmin is None else fmin
         fmax = fs / 2 if fmax is None else fmax
-        _mel_options = dict(
-            sr=fs, n_fft=n_fft, n_mels=n_mels, fmin=fmin, fmax=fmax, htk=htk, norm=norm
-        )
+        _mel_options = {
+            "n_freqs": n_fft // 2 + 1,
+            "n_mels": n_mels,
+            "sample_rate": fs,
+            "f_min": fmin,
+            "f_max": fmax,
+            "norm": "slaney" if norm == 1 else None,
+            "mel_scale": "htk" if htk else "slaney",
+        }
         self.mel_options = _mel_options
 
-        # Note(kamo): The mel matrix of librosa is different from kaldi.
-        melmat = librosa.filters.mel(**_mel_options)
-        # melmat: (D2, D1) -> (D1, D2)
-        self.register_buffer("melmat", torch.from_numpy(melmat.T).float())
-        inv_mel = np.linalg.pinv(melmat)
-        self.register_buffer("inv_melmat", torch.from_numpy(inv_mel.T).float())
+        # Note(kamo): The mel matrix of torchaudio is different from kaldi.
+        melmat = F.melscale_fbanks(**_mel_options)
+        # melmat: (D1, D2) - no need to transpose
+        self.register_buffer("melmat", melmat.float())
+        inv_mel = np.linalg.pinv(melmat.numpy())
+        self.register_buffer("inv_melmat", torch.from_numpy(inv_mel).float())
 
     def extra_repr(self):
         return ", ".join(f"{k}={v}" for k, v in self.mel_options.items())
 
     def forward(
-        self, feat: torch.Tensor, ilens: torch.Tensor = None,
-    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        self,
+        feat: torch.Tensor,
+        ilens: torch.Tensor = None,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         # feat: (B, T, D1) x melmat: (D1, D2) -> mel_feat: (B, T, D2)
         mel_feat = torch.matmul(feat, self.melmat)
 

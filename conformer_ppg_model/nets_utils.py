@@ -1,9 +1,6 @@
-# -*- coding: utf-8 -*-
-
 """Network related utility tools."""
 
 import logging
-from typing import Dict
 
 import numpy as np
 import torch
@@ -50,7 +47,7 @@ def pad_list(xs, pad_value):
     pad = xs[0].new(n_batch, max_len, *xs[0].size()[1:]).fill_(pad_value)
 
     for i in range(n_batch):
-        pad[i, :xs[i].size(0)] = xs[i]
+        pad[i, : xs[i].size(0)] = xs[i]
 
     return pad
 
@@ -140,15 +137,12 @@ def make_pad_mask(lengths, xs=None, length_dim=-1):
 
     """
     if length_dim == 0:
-        raise ValueError('length_dim cannot be 0: {}'.format(length_dim))
+        raise ValueError(f"length_dim cannot be 0: {length_dim}")
 
     if not isinstance(lengths, list):
         lengths = lengths.tolist()
     bs = int(len(lengths))
-    if xs is None:
-        maxlen = int(max(lengths))
-    else:
-        maxlen = xs.size(length_dim)
+    maxlen = int(max(lengths)) if xs is None else xs.size(length_dim)
 
     seq_range = torch.arange(0, maxlen, dtype=torch.int64)
     seq_range_expand = seq_range.unsqueeze(0).expand(bs, maxlen)
@@ -161,8 +155,9 @@ def make_pad_mask(lengths, xs=None, length_dim=-1):
         if length_dim < 0:
             length_dim = xs.dim() + length_dim
         # ind = (:, None, ..., None, :, , None, ..., None)
-        ind = tuple(slice(None) if i in (0, length_dim) else None
-                    for i in range(xs.dim()))
+        ind = tuple(
+            slice(None) if i in (0, length_dim) else None for i in range(xs.dim())
+        )
         mask = mask[ind].expand_as(xs).to(xs.device)
     return mask
 
@@ -280,8 +275,8 @@ def mask_by_length(xs, lengths, fill=0):
     """
     assert xs.size(0) == len(lengths)
     ret = xs.data.new(*xs.size()).fill_(fill)
-    for i, l in enumerate(lengths):
-        ret[i, :l] = xs[i, :l]
+    for i, length in enumerate(lengths):
+        ret[i, :length] = xs[i, :length]
     return ret
 
 
@@ -298,23 +293,24 @@ def th_accuracy(pad_outputs, pad_targets, ignore_label):
 
     """
     pad_pred = pad_outputs.view(
-        pad_targets.size(0),
-        pad_targets.size(1),
-        pad_outputs.size(1)).argmax(2)
+        pad_targets.size(0), pad_targets.size(1), pad_outputs.size(1)
+    ).argmax(2)
     mask = pad_targets != ignore_label
-    numerator = torch.sum(pad_pred.masked_select(mask) == pad_targets.masked_select(mask))
+    numerator = torch.sum(
+        pad_pred.masked_select(mask) == pad_targets.masked_select(mask)
+    )
     denominator = torch.sum(mask)
     return float(numerator) / float(denominator)
 
 
 def to_torch_tensor(x):
-    """Change to torch.Tensor or ComplexTensor from numpy.ndarray.
+    """Change to torch.Tensor from numpy.ndarray.
 
     Args:
-        x: Inputs. It should be one of numpy.ndarray, Tensor, ComplexTensor, and dict.
+        x: Inputs. It should be one of numpy.ndarray, Tensor.
 
     Returns:
-        Tensor or ComplexTensor: Type converted inputs.
+        Tensor: Type converted inputs.
 
     Examples:
         >>> xs = np.ones(3, dtype=np.float32)
@@ -322,54 +318,19 @@ def to_torch_tensor(x):
         tensor([1., 1., 1.])
         >>> xs = torch.ones(3, 4, 5)
         >>> assert to_torch_tensor(xs) is xs
-        >>> xs = {'real': xs, 'imag': xs}
-        >>> to_torch_tensor(xs)
-        ComplexTensor(
-        Real:
-        tensor([1., 1., 1.])
-        Imag;
-        tensor([1., 1., 1.])
-        )
 
     """
     # If numpy, change to torch tensor
     if isinstance(x, np.ndarray):
-        if x.dtype.kind == 'c':
-            # Dynamically importing because torch_complex requires python3
-            from torch_complex.tensor import ComplexTensor
-            return ComplexTensor(x)
-        else:
-            return torch.from_numpy(x)
-
-    # If {'real': ..., 'imag': ...}, convert to ComplexTensor
-    elif isinstance(x, dict):
-        # Dynamically importing because torch_complex requires python3
-        from torch_complex.tensor import ComplexTensor
-
-        if 'real' not in x or 'imag' not in x:
-            raise ValueError("has 'real' and 'imag' keys: {}".format(list(x)))
-        # Relative importing because of using python3 syntax
-        return ComplexTensor(x['real'], x['imag'])
+        return torch.from_numpy(x)
 
     # If torch.Tensor, as it is
     elif isinstance(x, torch.Tensor):
         return x
 
     else:
-        error = ("x must be numpy.ndarray, torch.Tensor or a dict like "
-                 "{{'real': torch.Tensor, 'imag': torch.Tensor}}, "
-                 "but got {}".format(type(x)))
-        try:
-            from torch_complex.tensor import ComplexTensor
-        except Exception:
-            # If PY2
-            raise ValueError(error)
-        else:
-            # If PY3
-            if isinstance(x, ComplexTensor):
-                return x
-            else:
-                raise ValueError(error)
+        error = "x must be numpy.ndarray or torch.Tensor, " f"but got {type(x)}"
+        raise ValueError(error)
 
 
 def get_subsample(train_args, mode, arch):
@@ -383,19 +344,40 @@ def get_subsample(train_args, mode, arch):
     Returns:
         np.ndarray / List[np.ndarray]: subsampling factors.
     """
-    if arch == 'transformer':
+    if arch == "transformer":
         return np.array([1])
 
-    elif mode == 'mt' and arch == 'rnn':
+    # Handle RNN-based architectures
+    if arch in ("rnn", "rnn-t"):
+        return _get_subsample_for_rnn(train_args, mode, arch)
+
+    # Handle specific architectures
+    if arch == "rnn_mix":
+        return _get_subsample_for_rnn_mix(train_args)
+
+    if arch == "rnn_mulenc":
+        return _get_subsample_for_rnn_mulenc(train_args)
+
+    # Invalid combination
+    raise ValueError(f"Invalid options: mode={mode}, arch={arch}")
+
+
+def _get_subsample_for_rnn(train_args, mode, arch):
+    """Handle subsample calculation for RNN architectures."""
+    # Special case for machine translation
+    if mode == "mt" and arch == "rnn":
         # +1 means input (+1) and layers outputs (train_args.elayer)
         subsample = np.ones(train_args.elayers + 1, dtype=np.int)
-        logging.warning('Subsampling is not performed for machine translation.')
-        logging.info('subsample: ' + ' '.join([str(x) for x in subsample]))
+        logging.warning("Subsampling is not performed for machine translation.")
+        logging.info("subsample: " + " ".join([str(x) for x in subsample]))
         return subsample
 
-    elif (mode == 'asr' and arch in ('rnn', 'rnn-t')) or \
-         (mode == 'mt' and arch == 'rnn') or \
-         (mode == 'st' and arch == 'rnn'):
+    # Handle general RNN cases for ASR, MT, and ST
+    if (
+        (mode == "asr" and arch in ("rnn", "rnn-t"))
+        or (mode == "mt" and arch == "rnn")
+        or (mode == "st" and arch == "rnn")
+    ):
         subsample = np.ones(train_args.elayers + 1, dtype=np.int)
         if train_args.etype.endswith("p") and not train_args.etype.startswith("vgg"):
             ss = train_args.subsample.split("_")
@@ -403,52 +385,65 @@ def get_subsample(train_args, mode, arch):
                 subsample[j] = int(ss[j])
         else:
             logging.warning(
-                'Subsampling is not performed for vgg*. It is performed in max pooling layers at CNN.')
-        logging.info('subsample: ' + ' '.join([str(x) for x in subsample]))
+                "Subsampling is not performed for vgg*. It is performed in max pooling layers at CNN."
+            )
+        logging.info("subsample: " + " ".join([str(x) for x in subsample]))
         return subsample
 
-    elif mode == 'asr' and arch == 'rnn_mix':
-        subsample = np.ones(train_args.elayers_sd + train_args.elayers + 1, dtype=np.int)
-        if train_args.etype.endswith("p") and not train_args.etype.startswith("vgg"):
-            ss = train_args.subsample.split("_")
-            for j in range(min(train_args.elayers_sd + train_args.elayers + 1, len(ss))):
+    # Should not reach here for valid inputs
+    raise ValueError(f"Invalid options: mode={mode}, arch={arch}")
+
+
+def _get_subsample_for_rnn_mix(train_args):
+    """Handle subsample calculation for RNN mix architecture."""
+    subsample = np.ones(train_args.elayers_sd + train_args.elayers + 1, dtype=np.int)
+    if train_args.etype.endswith("p") and not train_args.etype.startswith("vgg"):
+        ss = train_args.subsample.split("_")
+        for j in range(min(train_args.elayers_sd + train_args.elayers + 1, len(ss))):
+            subsample[j] = int(ss[j])
+    else:
+        logging.warning(
+            "Subsampling is not performed for vgg*. It is performed in max pooling layers at CNN."
+        )
+    logging.info("subsample: " + " ".join([str(x) for x in subsample]))
+    return subsample
+
+
+def _get_subsample_for_rnn_mulenc(train_args):
+    """Handle subsample calculation for RNN multi-encoder architecture."""
+    subsample_list = []
+    for idx in range(train_args.num_encs):
+        subsample = np.ones(train_args.elayers[idx] + 1, dtype=np.int)
+        if train_args.etype[idx].endswith("p") and not train_args.etype[idx].startswith(
+            "vgg"
+        ):
+            ss = train_args.subsample[idx].split("_")
+            for j in range(min(train_args.elayers[idx] + 1, len(ss))):
                 subsample[j] = int(ss[j])
         else:
             logging.warning(
-                'Subsampling is not performed for vgg*. It is performed in max pooling layers at CNN.')
-        logging.info('subsample: ' + ' '.join([str(x) for x in subsample]))
-        return subsample
-
-    elif mode == 'asr' and arch == 'rnn_mulenc':
-        subsample_list = []
-        for idx in range(train_args.num_encs):
-            subsample = np.ones(train_args.elayers[idx] + 1, dtype=np.int)
-            if train_args.etype[idx].endswith("p") and not train_args.etype[idx].startswith("vgg"):
-                ss = train_args.subsample[idx].split("_")
-                for j in range(min(train_args.elayers[idx] + 1, len(ss))):
-                    subsample[j] = int(ss[j])
-            else:
-                logging.warning(
-                    'Encoder %d: Subsampling is not performed for vgg*. '
-                    'It is performed in max pooling layers at CNN.', idx + 1)
-            logging.info('subsample: ' + ' '.join([str(x) for x in subsample]))
-            subsample_list.append(subsample)
-        return subsample_list
-
-    else:
-        raise ValueError('Invalid options: mode={}, arch={}'.format(mode, arch))
+                "Encoder %d: Subsampling is not performed for vgg*. "
+                "It is performed in max pooling layers at CNN.",
+                idx + 1,
+            )
+        logging.info("subsample: " + " ".join([str(x) for x in subsample]))
+        subsample_list.append(subsample)
+    return subsample_list
 
 
-def rename_state_dict(old_prefix: str, new_prefix: str, state_dict: Dict[str, torch.Tensor]):
+def rename_state_dict(
+    old_prefix: str, new_prefix: str, state_dict: dict[str, torch.Tensor]
+):
     """Replace keys of old prefix with new prefix in state dict."""
     # need this list not to break the dict iterator
     old_keys = [k for k in state_dict if k.startswith(old_prefix)]
     if len(old_keys) > 0:
-        logging.warning(f'Rename: {old_prefix} -> {new_prefix}')
+        logging.warning(f"Rename: {old_prefix} -> {new_prefix}")
     for k in old_keys:
         v = state_dict.pop(k)
         new_k = k.replace(old_prefix, new_prefix)
         state_dict[new_k] = v
+
 
 def get_activation(act):
     """Return activation function."""

@@ -14,7 +14,7 @@ class VGG2L(torch.nn.Module):
             odim (int): dimension of outputs
 
         """
-        super(VGG2L, self).__init__()
+        super().__init__()
 
         self.vgg2l = torch.nn.Sequential(
             torch.nn.Conv2d(1, 64, 3, stride=1, padding=1),
