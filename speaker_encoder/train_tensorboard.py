@@ -5,6 +5,7 @@ from time import perf_counter as timer
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
+import torch.profiler
 
 # Try to import tensorboard, fallback to print if not available
 try:
@@ -344,45 +345,70 @@ def train(
     state.last_update_timestamp = timer()
     print(f"Updating the visualizations every {vis_every} steps.")
 
+    # Define a schedule for the profiler
+    prof_schedule = torch.profiler.schedule(
+        wait=5,  # Ignore the first 5 steps
+        warmup=1,  # Warm up for 1 step
+        active=3,  # Record the next 3 steps
+        repeat=2,  # Repeat this cycle 2 times
+    )
+
+    # Define the profiler context manager
+    profiler = torch.profiler.profile(
+        schedule=prof_schedule,
+        on_trace_ready=torch.profiler.tensorboard_trace_handler(f"log/{run_id}"),
+        record_shapes=True,
+        with_stack=True,
+    )
+
     # Training loop
-    for step, speaker_batch in enumerate(loader, init_step):
-        # Process batch
-        embeds, loss, eer = process_batch(
-            speaker_batch, model, model.device, torch.device("cpu")
-        )
+    print("Starting training...")
+    with profiler:
+        for step, speaker_batch in enumerate(loader, init_step):
+            # Process batch
+            embeds, loss, eer = process_batch(
+                speaker_batch, model, model.device, torch.device("cpu")
+            )
 
-        # Backward pass
-        model.zero_grad()
-        loss.backward()
-        model.do_gradient_ops()
-        optimizer.step()
+            # Backward pass
+            model.zero_grad()
+            loss.backward()
+            model.do_gradient_ops()
+            optimizer.step()
 
-        # Update tracking data
-        now = timer()
-        state.step_times.append(1000 * (now - state.last_update_timestamp))
-        state.last_update_timestamp = now
-        state.losses.append(loss.item())
-        state.eers.append(eer)
-        print(".", end="")
+            # Update tracking data
+            now = timer()
+            state.step_times.append(1000 * (now - state.last_update_timestamp))
+            state.last_update_timestamp = now
+            state.losses.append(loss.item())
+            state.eers.append(eer)
+            print(".", end="")
 
-        # Update logs
-        update_logs(state, writer, device_name, step, vis_every)
+            # Update logs
+            update_logs(state, writer, device_name, step, vis_every)
 
-        # Draw projections and save them to the backup folder
-        if umap_every != 0 and step % umap_every == 0:
-            handle_projections(embeds, step, run_id, backup_dir, writer)
+            # Draw projections and save them to the backup folder
+            if umap_every != 0 and step % umap_every == 0:
+                handle_projections(embeds, step, run_id, backup_dir, writer)
 
-        # Save model
-        save_model(
-            model,
-            optimizer,
-            state_fpath,
-            backup_dir,
-            run_id,
-            step,
-            save_every,
-            backup_every,
-        )
+            # Save model
+            save_model(
+                model,
+                optimizer,
+                state_fpath,
+                backup_dir,
+                run_id,
+                step,
+                save_every,
+                backup_every,
+            )
+
+            # At the end of the loop, signal the profiler to step
+            profiler.step()
+
+    # Print the summary of the last active cycle
+    if hasattr(profiler, "key_averages") and profiler.key_averages:
+        print(profiler.key_averages().table(sort_by="cpu_time_total", row_limit=10))
 
     # Close the writer
     if writer is not None:
