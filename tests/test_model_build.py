@@ -1,8 +1,8 @@
 import argparse
-import yaml
 from pathlib import Path
 
 import torch
+import yaml
 
 from conformer_ppg_model.build_ppg_model import PPGModel, build_model
 
