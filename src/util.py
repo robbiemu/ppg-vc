@@ -1,16 +1,18 @@
 import matplotlib
-matplotlib.use('Agg')
-import matplotlib.pyplot as plt
+
+matplotlib.use("Agg")
 import math
 import time
-import torch
-import numpy as np
-from torch import nn
+
 import editdistance as ed
+import matplotlib.pyplot as plt
+import numpy as np
+import torch
+from torch import nn
 
 
-class Timer():
-    ''' Timer for recording training time distribution. '''
+class Timer:
+    """Timer for recording training time distribution."""
 
     def __init__(self):
         self.prev_t = time.time()
@@ -20,32 +22,34 @@ class Timer():
         self.prev_t = time.time()
 
     def cnt(self, mode):
-        self.time_table[mode] += time.time()-self.prev_t
+        self.time_table[mode] += time.time() - self.prev_t
         self.set()
-        if mode == 'bw':
+        if mode == "bw":
             self.click += 1
 
     def show(self):
         total_time = sum(self.time_table.values())
-        self.time_table['avg'] = total_time/self.click
-        self.time_table['rd'] = 100*self.time_table['rd']/total_time
-        self.time_table['fw'] = 100*self.time_table['fw']/total_time
-        self.time_table['bw'] = 100*self.time_table['bw']/total_time
-        msg = '{avg:.3f} sec/step (rd {rd:.1f}% | fw {fw:.1f}% | bw {bw:.1f}%)'.format(
-            **self.time_table)
+        self.time_table["avg"] = total_time / self.click
+        self.time_table["rd"] = 100 * self.time_table["rd"] / total_time
+        self.time_table["fw"] = 100 * self.time_table["fw"] / total_time
+        self.time_table["bw"] = 100 * self.time_table["bw"] / total_time
+        msg = "{avg:.3f} sec/step (rd {rd:.1f}% | fw {fw:.1f}% | bw {bw:.1f}%)".format(
+            **self.time_table
+        )
         self.clear()
         return msg
 
     def clear(self):
-        self.time_table = {'rd': 0, 'fw': 0, 'bw': 0}
+        self.time_table = {"rd": 0, "fw": 0, "bw": 0}
         self.click = 0
+
 
 # Reference : https://github.com/espnet/espnet/blob/master/espnet/nets/pytorch_backend/e2e_asr.py#L168
 
 
 def init_weights(module):
     # Exceptions
-    if type(module) == nn.Embedding:
+    if isinstance(module, nn.Embedding):
         module.weight.data.normal_(0, 1)
     else:
         for p in module.parameters():
@@ -56,14 +60,14 @@ def init_weights(module):
             elif data.dim() == 2:
                 # linear weight
                 n = data.size(1)
-                stdv = 1. / math.sqrt(n)
+                stdv = 1.0 / math.sqrt(n)
                 data.normal_(0, stdv)
             elif data.dim() in [3, 4]:
                 # conv weight
                 n = data.size(1)
                 for k in data.size()[2:]:
                     n *= k
-                stdv = 1. / math.sqrt(n)
+                stdv = 1.0 / math.sqrt(n)
                 data.normal_(0, stdv)
             else:
                 raise NotImplementedError
@@ -72,8 +76,9 @@ def init_weights(module):
 def init_gate(bias):
     n = bias.size(0)
     start, end = n // 4, n // 2
-    bias.data[start:end].fill_(1.)
+    bias.data[start:end].fill_(1.0)
     return bias
+
 
 # Convert Tensor to Figure on tensorboard
 
@@ -93,9 +98,10 @@ def _save_canvas(data, meta=None):
         ax.bar(meta[0], data[1], tick_label=meta[1], fc=(1, 0, 0, 0.5))
     fig.canvas.draw()
     # Note : torch tb add_image takes color as [0,1]
-    data = np.array(fig.canvas.renderer._renderer)[:, :, :-1]/255.0
+    data = np.array(fig.canvas.renderer._renderer)[:, :, :-1] / 255.0
     plt.close(fig)
     return data
+
 
 # Reference : https://stackoverflow.com/questions/579310/formatting-long-numbers-as-strings-in-python
 
@@ -106,30 +112,29 @@ def human_format(num):
         magnitude += 1
         num /= 1000.0
     # add more suffixes if you need them
-    return '{:3.1f}{}'.format(num, [' ', 'K', 'M', 'G', 'T', 'P'][magnitude])
+    return "{:3.1f}{}".format(num, [" ", "K", "M", "G", "T", "P"][magnitude])
 
 
-def cal_er(tokenizer, pred, truth, mode='wer', ctc=False):
+def cal_er(tokenizer, pred, truth, mode="wer", ctc=False):
     # Calculate error rate of a batch
     if pred is None:
         return np.nan
     elif len(pred.shape) >= 3:
         pred = pred.argmax(dim=-1)
     er = []
-    for p, t in zip(pred, truth):
+    for p, t in zip(pred, truth, strict=False):
         p = tokenizer.decode(p.tolist(), ignore_repeat=ctc)
         t = tokenizer.decode(t.tolist())
-        if mode == 'wer':
-            p = p.split(' ')
-            t = t.split(' ')
-        er.append(float(ed.eval(p, t))/len(t))
-    return sum(er)/len(er)
+        if mode == "wer":
+            p = p.split(" ")
+            t = t.split(" ")
+        er.append(float(ed.eval(p, t)) / len(t))
+    return sum(er) / len(er)
 
 
 def load_embedding(text_encoder, embedding_filepath):
-    with open(embedding_filepath, "r") as f:
-        vocab_size, embedding_size = [int(x)
-                                      for x in f.readline().strip().split()]
+    with open(embedding_filepath) as f:
+        vocab_size, embedding_size = [int(x) for x in f.readline().strip().split()]
         embeddings = np.zeros((text_encoder.vocab_size, embedding_size))
 
         unk_count = 0
@@ -140,7 +145,7 @@ def load_embedding(text_encoder, embedding_filepath):
             if vocab == "</s>":
                 vocab = "<eos>"
 
-            if text_encoder.token_type == "subword":
+            if text_encoder.token_type == "subword":  # nosec B105
                 idx = text_encoder.spm.piece_to_id(vocab)
             else:
                 # get rid of <eos>
@@ -148,12 +153,10 @@ def load_embedding(text_encoder, embedding_filepath):
 
             if idx == text_encoder.unk_idx:
                 unk_count += 1
-                embeddings[idx] += np.asarray([float(x)
-                                               for x in emb.split(" ")])
+                embeddings[idx] += np.asarray([float(x) for x in emb.split(" ")])
             else:
                 # Suppose there is only one (w, v) pair in embedding file
-                embeddings[idx] = np.asarray(
-                    [float(x) for x in emb.split(" ")])
+                embeddings[idx] = np.asarray([float(x) for x in emb.split(" ")])
 
         # Average <unk> vector
         if unk_count != 0:

@@ -1,6 +1,4 @@
-from abc import ABC
-from abc import abstractmethod
-from typing import Tuple
+from abc import ABC, abstractmethod
 
 import torch
 
@@ -13,7 +11,7 @@ class AbsMelDecoder(torch.nn.Module, ABC):
 
     @abstractmethod
     def forward(
-        self, 
+        self,
         bottle_neck_features: torch.Tensor,
         feature_lengths: torch.Tensor,
         speech: torch.Tensor,

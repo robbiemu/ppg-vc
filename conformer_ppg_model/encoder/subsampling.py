@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 
 # Copyright 2019 Shigeki Karita
 #  Apache 2.0  (http://www.apache.org/licenses/LICENSE-2.0)
 
 """Subsampling layer definition."""
 import logging
+
 import torch
 
-from espnet.nets.pytorch_backend.transformer.embedding import PositionalEncoding
+from .embedding import PositionalEncoding
 
 
 class Conv2dSubsampling(torch.nn.Module):
@@ -21,11 +21,16 @@ class Conv2dSubsampling(torch.nn.Module):
 
     """
 
-    def __init__(self, idim, odim, dropout_rate, pos_enc=None, 
-                 subsample_by_2=False,
-        ):
+    def __init__(
+        self,
+        idim,
+        odim,
+        dropout_rate,
+        pos_enc=None,
+        subsample_by_2=False,
+    ):
         """Construct an Conv2dSubsampling object."""
-        super(Conv2dSubsampling, self).__init__()
+        super().__init__()
         self.subsample_by_2 = subsample_by_2
         if subsample_by_2:
             self.conv = torch.nn.Sequential(
@@ -36,7 +41,11 @@ class Conv2dSubsampling(torch.nn.Module):
             )
             self.out = torch.nn.Sequential(
                 torch.nn.Linear(odim * (idim // 2), odim),
-                pos_enc if pos_enc is not None else PositionalEncoding(odim, dropout_rate),
+                (
+                    pos_enc
+                    if pos_enc is not None
+                    else PositionalEncoding(odim, dropout_rate)
+                ),
             )
         else:
             self.conv = torch.nn.Sequential(
@@ -47,7 +56,11 @@ class Conv2dSubsampling(torch.nn.Module):
             )
             self.out = torch.nn.Sequential(
                 torch.nn.Linear(odim * (idim // 4), odim),
-                pos_enc if pos_enc is not None else PositionalEncoding(odim, dropout_rate),
+                (
+                    pos_enc
+                    if pos_enc is not None
+                    else PositionalEncoding(odim, dropout_rate)
+                ),
             )
 
     def forward(self, x, x_mask):
@@ -147,7 +160,7 @@ class Conv2dSubsampling6(torch.nn.Module):
 
     def __init__(self, idim, odim, dropout_rate):
         """Construct an Conv2dSubsampling object."""
-        super(Conv2dSubsampling6, self).__init__()
+        super().__init__()
         self.conv = torch.nn.Sequential(
             torch.nn.Conv2d(1, odim, 3, 2),
             torch.nn.ReLU(),
@@ -187,7 +200,7 @@ class Conv2dSubsampling8(torch.nn.Module):
 
     def __init__(self, idim, odim, dropout_rate):
         """Construct an Conv2dSubsampling object."""
-        super(Conv2dSubsampling8, self).__init__()
+        super().__init__()
         self.conv = torch.nn.Sequential(
             torch.nn.Conv2d(1, odim, 3, 2),
             torch.nn.ReLU(),

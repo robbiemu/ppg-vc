@@ -1,20 +1,23 @@
 """
 Compute CTC-Attention Seq2seq ASR encoder bottle-neck features (BNF).
 """
-import sys
-import os
+
 import argparse
-import torch
+import os
+
 import glob2
-import soundfile
-import librosa
-
 import numpy as np
+import torch
+import yaml
 from tqdm import tqdm
+
 from conformer_ppg_model.build_ppg_model import load_ppg_model
+from src.audio_processing import AudioProcessor
 
-
-SAMPLE_RATE=16000
+# Load configuration
+with open("config/default_params.yaml") as f:
+    config = yaml.safe_load(f)
+sampling_rate = config["audio"]["sampling_rate"]
 
 
 def compute_bnf(
@@ -24,24 +27,27 @@ def compute_bnf(
     model_file: str,
 ):
     device = "cuda"
-    
+
     # 1. Build PPG model
     ppg_model_local = load_ppg_model(train_config, model_file, device)
 
     # 2. Glob wav files
     wav_file_list = glob2.glob(f"{wav_dir}/**/*.wav")
     print(f"Globbing {len(wav_file_list)} wav files.")
-    
+
     # 3. start to compute ppgs
     os.makedirs(output_dir, exist_ok=True)
     for wav_file in tqdm(wav_file_list):
-        audio, sr = soundfile.read(wav_file, always_2d=False)
-        if sr != SAMPLE_RATE:
-            audio = librosa.resample(audio, orig_sr=sr, target_sr=SAMPLE_RATE)
-        wav_tensor = torch.from_numpy(audio).float().to(device).unsqueeze(0)
-        wav_length = torch.LongTensor([audio.shape[0]]).to(device)
+        # Load audio using torchaudio and automatically resample if needed
+        wav_tensor, sr = AudioProcessor.load_audio(
+            wav_file, target_sr=sampling_rate, device=device
+        )
+        # Ensure single channel and correct shape for model
+        if wav_tensor.shape[0] > 1:
+            wav_tensor = wav_tensor.mean(dim=0, keepdim=True)  # Convert stereo to mono
+        wav_length = torch.LongTensor([wav_tensor.shape[1]]).to(device)
         with torch.no_grad():
-            bnf = ppg_model_local(wav_tensor, wav_length) 
+            bnf = ppg_model_local(wav_tensor, wav_length)
             # bnf = torch.nn.functional.softmax(asr_model.ctc.ctc_lo(bnf), dim=2)
         bnf_npy = bnf.squeeze(0).cpu().numpy()
         fid = os.path.basename(wav_file).split(".")[0]
@@ -50,7 +56,9 @@ def compute_bnf(
 
 
 def get_parser():
-    parser = argparse.ArgumentParser(description="compute ppg or ctc-bnf or ctc-att-bnf")
+    parser = argparse.ArgumentParser(
+        description="compute ppg or ctc-bnf or ctc-att-bnf"
+    )
 
     parser.add_argument(
         "--output_dir",

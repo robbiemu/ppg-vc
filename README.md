@@ -1,3 +1,5 @@
+This is a modernization of the original ppg-vc repo.
+
 # One-shot Phonetic PosteriorGram (PPG)-Based Voice Conversion (PPG-VC): Any-to-Many Voice Conversion with Location-Relative Sequence-to-Sequence Modeling (TASLP 2021)
 
 ### [Paper](https://arxiv.org/abs/2009.02725v3) | [Pre-trained models](https://drive.google.com/drive/folders/1JeFntg2ax9gX4POFbQwcS85eC9hyQ6W6?usp=sharing) | [Paper Demo](https://liusongxiang.github.io/BNE-Seq2SeqMoL-VC/)
@@ -26,8 +28,23 @@ Notes:
 - BiLSTM-based One-shot VC model are uploaded ([link](https://drive.google.com/drive/folders/1JeFntg2ax9gX4POFbQwcS85eC9hyQ6W6?usp=sharing))
 
 
-## How to use
-### Setup with virtualenv
+## Configuration System
+
+This project now uses a hierarchical configuration system:
+
+1. `config/default_params.yaml` - Default parameters for all modules
+2. Experiment YAML files - Experiment-specific configurations (in `config/experiments/`)
+3. Environment variables - Machine-specific paths (defined in `.env`)
+
+To set up your environment:
+
+```bash
+cp config/.env.example .env
+```
+
+Then edit `.env` to match your local paths.
+
+See `config/README.md` for more details.
 ```
 $ cd tools
 $ make
@@ -50,14 +67,165 @@ sh test.sh <model_dir>/seq2seq_mol_ppg2mel_vctk_libri_oneshotvc_r4_normMel_v2.ya
 ```
 The converted wavs are saved in the folder `vc_gen_wavs`.
 
+## F0 (Fundamental Frequency) Extraction
+
+This project features a modern, dual-backend F0 extraction system as part of the comprehensive migration from legacy audio libraries (librosa, pyworld) to PyTorch/torchaudio.
+
+### Backend Options
+
+#### 1. YIN Algorithm (Default - Recommended)
+The preferred F0 extraction uses the **YIN algorithm** via the `torch-yin` package, providing:
+- **Superior high-frequency accuracy** for children's voices, falsetto, and singing
+- **Eliminates sub-harmonic detection errors** common with autocorrelation methods
+- **8x faster runtime** compared to torchaudio
+- **Better robustness** across the full speech frequency spectrum
+
+#### 2. TorchAudio Backend (Fallback)
+Automatic fallback to torchaudio's `detect_pitch_frequency` when `torch-yin` is unavailable:
+- **Reliable baseline performance** for standard speech frequencies (80-400 Hz)
+- **Part of the core PyTorch ecosystem** (always available)
+- **Backward compatibility** with existing processing pipelines
+
+### Performance Comparison
+Based on synthetic sine wave testing across the speech frequency range:
+
+| Frequency Range | YIN Algorithm | TorchAudio | Notes |
+|----------------|---------------|------------|-------|
+| **Speech Range (≤265 Hz)** | 0.6 Hz avg error | 0.5 Hz avg error | Both excellent |
+| **High Frequency (>265 Hz)** | **2.6 Hz avg error** | **149.8 Hz avg error** | YIN major advantage |
+| **Sub-harmonic Errors** | **0/3 cases** | **2/3 cases** | YIN eliminates issue |
+| **Runtime Performance** | **8x faster** | Baseline | YIN efficiency boost |
+
+### Automatic Backend Selection
+The system automatically selects the best available backend:
+
+```python
+from utils.f0_utils import compute_f0
+
+# Automatic: YIN if available, otherwise torchaudio
+f0 = compute_f0(wav, sr=16000, frame_period=10.0)
+
+# Explicit backend selection
+f0 = compute_f0(wav, sr=16000, frame_period=10.0, backend="yin")
+f0 = compute_f0(wav, sr=16000, frame_period=10.0, backend="torchaudio")
+```
+
+### Migration from PyWorld
+This replaces the previous PyWorld-based F0 extraction with significant improvements:
+
+| Aspect | Previous (PyWorld) | Current (YIN/TorchAudio) |
+|--------|-------------------|-------------------------|
+| **Platform Issues** | macOS compatibility problems | ✅ Native PyTorch support |
+| **High Frequencies** | Limited accuracy >300 Hz | ✅ Excellent YIN performance |
+| **GPU Acceleration** | CPU-only processing | ✅ GPU tensor operations |
+| **Dependencies** | External C library | ✅ Pure PyTorch ecosystem |
+| **Sub-harmonics** | Frequent detection errors | ✅ YIN eliminates errors |
+
+### Setup Requirements
+
+#### Core Installation (TorchAudio Only):
+```bash
+uv sync  # Installs torchaudio backend automatically
+```
+
+#### Enhanced Installation (YIN + TorchAudio):
+```bash
+uv sync  # torch-yin is included in pyproject.toml dependencies
+```
+
+### Using TorchAudio Backend Only
+If you prefer to use only the torchaudio backend (e.g., for minimal dependencies):
+
+1. **Environment setup:** Uninstall torch-yin to force torchaudio fallback:
+```bash
+uv remove torch-yin
+```
+
+2. **Code usage:** The system will automatically fall back to torchaudio:
+```python
+from utils.f0_utils import compute_f0
+
+# Will automatically use torchaudio when torch-yin unavailable
+f0 = compute_f0(wav, sr=16000, frame_period=10.0)
+```
+
+3. **Force torchaudio:** Explicitly specify the backend:
+```python
+f0 = compute_f0(wav, sr=16000, frame_period=10.0, backend="torchaudio")
+```
+
+### Legacy Compatibility
+The new system maintains full compatibility with existing processing pipelines:
+- Same API as the previous PyWorld-based system
+- Existing model checkpoints remain usable
+- Configuration files unchanged
+- Same F0 output format and frame timing
+
+### Verification & Testing
+
+Verify your F0 extraction setup:
+
+```bash
+# Check which backends are available
+python -c "
+try:
+    from utils.f0_utils import compute_f0
+    print('✅ Enhanced F0 utilities available')
+    try:
+        import torchyin
+        print('✅ YIN backend available (recommended)')
+    except ImportError:
+        print('⚠️  YIN backend unavailable, using TorchAudio fallback')
+except ImportError:
+    print('❌ Enhanced F0 utilities unavailable')
+"
+
+# Test F0 extraction accuracy (compare YIN vs TorchAudio)
+python test_f0_yin.py
+
+# Test preprocessing script backend detection
+python 2_compute_f0.py --help
+```
+
+Expected output for full setup:
+```
+✅ Enhanced F0 utilities available
+✅ YIN backend available (recommended)
+✅ Using enhanced F0 extraction with YIN/TorchAudio backends
+```
+
 ### Data preprocessing
 Activate the virtual env py `source tools/venv/bin/activate`, then:
 - Please run `1_compute_ctc_att_bnf.py` to compute PPG features.
-- Please run `2_compute_f0.py` to compute fundamental frequency.
+- Please run `2_compute_f0.py` to compute fundamental frequency (uses YIN by default).
 - Please run `3_compute_spk_dvecs.py` to compute speaker d-vectors.
 
 ### Training
 - Please refer to `run.sh`
+
+### Monitoring Training with TensorBoard
+This project now uses TensorBoard for experiment monitoring and visualization, replacing the legacy Visdom implementation.
+
+To monitor training:
+```bash
+# Launch TensorBoard pointing to the log directory
+tensorboard --logdir log/
+
+# For remote access, specify host and port
+tensorboard --logdir log/ --host 0.0.0.0 --port 6006
+```
+
+TensorBoard logs include:
+- **Scalars**: Training and validation losses, learning rates, Equal Error Rates (EER)
+- **Images**: Attention alignments, spectrograms, UMAP projections
+- **Audio**: Sampled audio outputs during validation
+- **Hyperparameters**: Model configuration parameters for experiment comparison
+- **Graphs**: Model architecture visualization (coming soon)
+
+All training scripts automatically log to TensorBoard when the `training` optional dependencies are installed:
+```bash
+uv add --optional-group training
+```
 
 ## Citations
 If you use this repo for your research, please consider of citing the following related papers.

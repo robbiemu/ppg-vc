@@ -1,0 +1,43 @@
+# Ruff configuration for PPG-VC project
+
+# Target Python 3.11
+target-version = "py311"
+
+# Exclude a variety of commonly ignored directories
+extend-exclude = [
+    ".venv",
+    "__pycache__",
+    ".git",
+    ".mypy_cache",
+    ".ruff_cache",
+]
+
+[lint]
+# Enable the following rules
+select = [
+    "E",    # pycodestyle errors
+    "W",    # pycodestyle warnings
+    "F",    # pyflakes
+    "I",    # isort (import sorting)
+    "C",    # mccabe
+    "B",    # flake8-bugbear
+    "UP",   # pyupgrade
+    "SIM",  # flake8-simplify
+    "TID",  # flake8-tidy-imports
+]
+
+# Never enforce the following rules
+extend-ignore = [
+    "E501",  # Line too long (handled by formatter)
+]
+
+[lint.per-file-ignores]
+# Ignore unused imports in __init__.py files
+"__init__.py" = ["F401"]
+
+[lint.isort]
+# Combine multiple from imports on one line
+combine-as-imports = true
+
+# Order imports by type, which is determined by case
+order-by-type = true

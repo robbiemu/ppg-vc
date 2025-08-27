@@ -1,7 +1,3 @@
-from typing import Optional
-from typing import Tuple
-from typing import Union
-
 import torch
 
 from .nets_utils import make_pad_mask
@@ -11,7 +7,7 @@ class Stft(torch.nn.Module):
     def __init__(
         self,
         n_fft: int = 512,
-        win_length: Union[int, None] = 512,
+        win_length: int | None = 512,
         hop_length: int = 128,
         center: bool = True,
         pad_mode: str = "reflect",
@@ -31,6 +27,10 @@ class Stft(torch.nn.Module):
         self.normalized = normalized
         self.onesided = onesided
         self.kaldi_padding_mode = kaldi_padding_mode
+
+        # Create a Hann window by default to reduce spectral leakage
+        self.register_buffer("window", torch.hann_window(self.win_length))
+
         if self.kaldi_padding_mode:
             self.win_length = 400
 
@@ -47,14 +47,15 @@ class Stft(torch.nn.Module):
 
     def forward(
         self, input: torch.Tensor, ilens: torch.Tensor = None
-    ) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
+    ) -> tuple[torch.Tensor, torch.Tensor | None]:
         """STFT forward function.
 
         Args:
             input: (Batch, Nsamples) or (Batch, Nsample, Channels)
             ilens: (Batch)
         Returns:
-            output: (Batch, Frames, Freq, 2) or (Batch, Frames, Channels, Freq, 2)
+            output: (Batch, Frames, Freq) - complex tensor
+            olens: (Batch,)
 
         """
         bs = input.size(0)
@@ -65,8 +66,7 @@ class Stft(torch.nn.Module):
         else:
             multi_channel = False
 
-        # output: (Batch, Freq, Frames, 2=real_imag)
-        # or (Batch, Channel, Freq, Frames, 2=real_imag)
+        # output: (Batch, Freq, Frames) - complex tensor
         if not self.kaldi_padding_mode:
             output = torch.stft(
                 input,
@@ -77,6 +77,8 @@ class Stft(torch.nn.Module):
                 pad_mode=self.pad_mode,
                 normalized=self.normalized,
                 onesided=self.onesided,
+                return_complex=True,  # Return native complex tensor
+                window=self.window,
             )
         else:
             # NOTE(sx): Use Kaldi-fasion padding, maybe wrong
@@ -91,17 +93,16 @@ class Stft(torch.nn.Module):
                 pad_mode=self.pad_mode,
                 normalized=self.normalized,
                 onesided=self.onesided,
+                return_complex=True,  # Return native complex tensor
+                window=self.window,
             )
 
-        # output: (Batch, Freq, Frames, 2=real_imag)
-        # -> (Batch, Frames, Freq, 2=real_imag)
+        # output: (Batch, Freq, Frames) -> (Batch, Frames, Freq)
         output = output.transpose(1, 2)
         if multi_channel:
-            # output: (Batch * Channel, Frames, Freq, 2=real_imag)
-            # -> (Batch, Frame, Channel, Freq, 2=real_imag)
-            output = output.view(bs, -1, output.size(1), output.size(2), 2).transpose(
-                1, 2
-            )
+            # output: (Batch * Channel, Frames, Freq)
+            # -> (Batch, Frame, Channel, Freq)
+            output = output.view(bs, -1, output.size(1), output.size(2)).transpose(1, 2)
 
         if ilens is not None:
             if self.center:

@@ -2,13 +2,16 @@ import yaml
 
 
 def load_hparams(filename):
-    stream = open(filename, 'r')
-    docs = yaml.safe_load_all(stream)
-    hparams_dict = dict()
-    for doc in docs:
-        for k, v in doc.items():
-            hparams_dict[k] = v
+    """
+    Load all YAML documents in *filename* and merge them into a single dict.
+    """
+    hparams_dict: dict = {}
+    with open(filename, encoding="utf-8") as stream:
+        for doc in yaml.safe_load_all(stream):
+            if doc:  # skip None docs
+                hparams_dict.update(doc)
     return hparams_dict
+
 
 def merge_dict(user, default):
     if isinstance(user, dict) and isinstance(default, dict):
@@ -19,24 +22,27 @@ def merge_dict(user, default):
                 user[k] = merge_dict(user[k], v)
     return user
 
+
 class Dotdict(dict):
     """
-    a dictionary that supports dot notation 
-    as well as dictionary access notation 
+    a dictionary that supports dot notation
+    as well as dictionary access notation
     usage: d = DotDict() or d = DotDict({'val1':'first'})
     set attributes: d.val2 = 'second' or d['val2'] = 'second'
     get attributes: d.val2 or d['val2']
     """
+
     __getattr__ = dict.__getitem__
     __setattr__ = dict.__setitem__
     __delattr__ = dict.__delitem__
 
     def __init__(self, dct=None):
-        dct = dict() if not dct else dct
+        dct = dct if dct else {}
         for key, value in dct.items():
-            if hasattr(value, 'keys'):
+            if hasattr(value, "keys"):
                 value = Dotdict(value)
             self[key] = value
+
 
 class HpsYaml(Dotdict):
     def __init__(self, yaml_file):
@@ -49,10 +55,3 @@ class HpsYaml(Dotdict):
     __getattr__ = Dotdict.__getitem__
     __setattr__ = Dotdict.__setitem__
     __delattr__ = Dotdict.__delitem__
-    
-
-
-
-
-
-

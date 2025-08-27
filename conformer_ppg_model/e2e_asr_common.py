@@ -6,17 +6,16 @@
 """Common functions for ASR."""
 
 import argparse
-import editdistance
 import json
 import logging
-import numpy as np
-import six
 import sys
-
 from itertools import groupby
 
+import editdistance
+import numpy as np
 
-def end_detect(ended_hyps, i, M=3, D_end=np.log(1 * np.exp(-10))):
+
+def end_detect(ended_hyps, i, M=3, D_end=None):
     """End detection.
 
     desribed in Eq. (50) of S. Watanabe et al
@@ -28,23 +27,24 @@ def end_detect(ended_hyps, i, M=3, D_end=np.log(1 * np.exp(-10))):
     :param D_end:
     :return:
     """
+    if D_end is None:
+        D_end = np.log(1 * np.exp(-10))
     if len(ended_hyps) == 0:
         return False
     count = 0
-    best_hyp = sorted(ended_hyps, key=lambda x: x['score'], reverse=True)[0]
-    for m in six.moves.range(M):
+    best_hyp = sorted(ended_hyps, key=lambda x: x["score"], reverse=True)[0]
+    for m in range(M):
         # get ended_hyps with their length is i - m
         hyp_length = i - m
-        hyps_same_length = [x for x in ended_hyps if len(x['yseq']) == hyp_length]
+        hyps_same_length = [x for x in ended_hyps if len(x["yseq"]) == hyp_length]
         if len(hyps_same_length) > 0:
-            best_hyp_same_length = sorted(hyps_same_length, key=lambda x: x['score'], reverse=True)[0]
-            if best_hyp_same_length['score'] - best_hyp['score'] < D_end:
+            best_hyp_same_length = sorted(
+                hyps_same_length, key=lambda x: x["score"], reverse=True
+            )[0]
+            if best_hyp_same_length["score"] - best_hyp["score"] < D_end:
                 count += 1
 
-    if count == M:
-        return True
-    else:
-        return False
+    return count == M
 
 
 # TODO(takaaki-hori): add different smoothing methods
@@ -58,14 +58,16 @@ def label_smoothing_dist(odim, lsm_type, transcript=None, blank=0):
     :return:
     """
     if transcript is not None:
-        with open(transcript, 'rb') as f:
-            trans_json = json.load(f)['utts']
+        with open(transcript, "rb") as f:
+            trans_json = json.load(f)["utts"]
 
-    if lsm_type == 'unigram':
-        assert transcript is not None, 'transcript is required for %s label smoothing' % lsm_type
+    if lsm_type == "unigram":
+        assert (
+            transcript is not None
+        ), f"transcript is required for {lsm_type} label smoothing"
         labelcount = np.zeros(odim)
-        for k, v in trans_json.items():
-            ids = np.array([int(n) for n in v['output'][0]['tokenid'].split()])
+        for _k, v in trans_json.items():
+            ids = np.array([int(n) for n in v["output"][0]["tokenid"].split()])
             # to avoid an error when there is no text in an uttrance
             if len(ids) > 0:
                 labelcount[ids] += 1
@@ -74,8 +76,7 @@ def label_smoothing_dist(odim, lsm_type, transcript=None, blank=0):
         labelcount[blank] = 0  # remove counts for blank
         labeldist = labelcount.astype(np.float32) / np.sum(labelcount)
     else:
-        logging.error(
-            "Error: unexpected label smoothing type: %s" % lsm_type)
+        logging.error(f"Error: unexpected label smoothing type: {lsm_type}")
         sys.exit()
 
     return labeldist
@@ -96,7 +97,7 @@ def get_vgg2l_odim(idim, in_channel=3, out_channel=128, downsample=True):
     return int(idim) * out_channel  # numer of channels
 
 
-class ErrorCalculator(object):
+class ErrorCalculator:
     """Calculate CER and WER for E2E_ASR and CTC models during training.
 
     :param y_hats: numpy array with predicted text
@@ -107,10 +108,17 @@ class ErrorCalculator(object):
     :return:
     """
 
-    def __init__(self, char_list, sym_space, sym_blank, report_cer=False, report_wer=False,
-                 trans_type="char"):
+    def __init__(
+        self,
+        char_list,
+        sym_space,
+        sym_blank,
+        report_cer=False,
+        report_wer=False,
+        trans_type="char",
+    ):
         """Construct an ErrorCalculator object."""
-        super(ErrorCalculator, self).__init__()
+        super().__init__()
 
         self.report_cer = report_cer
         self.report_wer = report_wer
@@ -206,10 +214,10 @@ class ErrorCalculator(object):
             seq_hat = [self.char_list[int(idx)] for idx in y_hat[:eos_true]]
             seq_true = [self.char_list[int(idx)] for idx in y_true if int(idx) != -1]
             # seq_hat_text = "".join(seq_hat).replace(self.space, ' ')
-            seq_hat_text = " ".join(seq_hat).replace(self.space, ' ')
-            seq_hat_text = seq_hat_text.replace(self.blank, '')
+            seq_hat_text = " ".join(seq_hat).replace(self.space, " ")
+            seq_hat_text = seq_hat_text.replace(self.blank, "")
             # seq_true_text = "".join(seq_true).replace(self.space, ' ')
-            seq_true_text = " ".join(seq_true).replace(self.space, ' ')
+            seq_true_text = " ".join(seq_true).replace(self.space, " ")
             seqs_hat.append(seq_hat_text)
             seqs_true.append(seq_true_text)
         return seqs_hat, seqs_true
@@ -225,8 +233,8 @@ class ErrorCalculator(object):
         char_eds, char_ref_lens = [], []
         for i, seq_hat_text in enumerate(seqs_hat):
             seq_true_text = seqs_true[i]
-            hyp_chars = seq_hat_text.replace(' ', '')
-            ref_chars = seq_true_text.replace(' ', '')
+            hyp_chars = seq_hat_text.replace(" ", "")
+            ref_chars = seq_true_text.replace(" ", "")
             char_eds.append(editdistance.eval(hyp_chars, ref_chars))
             char_ref_lens.append(len(ref_chars))
         return float(sum(char_eds)) / sum(char_ref_lens)
@@ -249,7 +257,7 @@ class ErrorCalculator(object):
         return float(sum(word_eds)) / sum(word_ref_lens)
 
 
-class ErrorCalculatorTrans(object):
+class ErrorCalculatorTrans:
     """Calculate CER and WER for transducer models.
 
     Args:
@@ -262,14 +270,16 @@ class ErrorCalculatorTrans(object):
 
     def __init__(self, decoder, args, report_cer=False, report_wer=False):
         """Construct an ErrorCalculator object for transducer model."""
-        super(ErrorCalculatorTrans, self).__init__()
+        super().__init__()
 
         self.dec = decoder
 
-        recog_args = {'beam_size': args.beam_size,
-                      'nbest': args.nbest,
-                      'space': args.sym_space,
-                      'score_norm_transducer': args.score_norm_transducer}
+        recog_args = {
+            "beam_size": args.beam_size,
+            "nbest": args.nbest,
+            "space": args.sym_space,
+            "score_norm_transducer": args.score_norm_transducer,
+        }
 
         self.recog_args = argparse.Namespace(**recog_args)
 
@@ -300,14 +310,14 @@ class ErrorCalculatorTrans(object):
         batchsize = int(hs_pad.size(0))
         batch_nbest = []
 
-        for b in six.moves.range(batchsize):
+        for b in range(batchsize):
             if self.recog_args.beam_size == 1:
                 nbest_hyps = self.dec.recognize(hs_pad[b], self.recog_args)
             else:
                 nbest_hyps = self.dec.recognize_beam(hs_pad[b], self.recog_args)
             batch_nbest.append(nbest_hyps)
 
-        ys_hat = [nbest_hyp[0]['yseq'][1:] for nbest_hyp in batch_nbest]
+        ys_hat = [nbest_hyp[0]["yseq"][1:] for nbest_hyp in batch_nbest]
 
         seqs_hat, seqs_true = self.convert_to_char(ys_hat, ys_pad.cpu())
 
@@ -342,9 +352,9 @@ class ErrorCalculatorTrans(object):
             seq_hat = [self.char_list[int(idx)] for idx in y_hat[:eos_true]]
             seq_true = [self.char_list[int(idx)] for idx in y_true if int(idx) != -1]
 
-            seq_hat_text = "".join(seq_hat).replace(self.space, ' ')
-            seq_hat_text = seq_hat_text.replace(self.blank, '')
-            seq_true_text = "".join(seq_true).replace(self.space, ' ')
+            seq_hat_text = "".join(seq_hat).replace(self.space, " ")
+            seq_hat_text = seq_hat_text.replace(self.blank, "")
+            seq_true_text = "".join(seq_true).replace(self.space, " ")
 
             seqs_hat.append(seq_hat_text)
             seqs_true.append(seq_true_text)
@@ -366,8 +376,8 @@ class ErrorCalculatorTrans(object):
 
         for i, seq_hat_text in enumerate(seqs_hat):
             seq_true_text = seqs_true[i]
-            hyp_chars = seq_hat_text.replace(' ', '')
-            ref_chars = seq_true_text.replace(' ', '')
+            hyp_chars = seq_hat_text.replace(" ", "")
+            ref_chars = seq_true_text.replace(" ", "")
 
             char_eds.append(editdistance.eval(hyp_chars, ref_chars))
             char_ref_lens.append(len(ref_chars))
