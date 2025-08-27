@@ -1,4 +1,6 @@
 import argparse
+import yaml
+from pathlib import Path
 
 import torch
 
@@ -86,3 +88,18 @@ def test_model_forward():
 
     # Check that outputs have the expected data type
     assert ppgs.dtype == torch.float32
+
+
+def test_build_model_from_yaml():
+    """Test that build_model can create a model from the real YAML config."""
+    config_file = Path("conformer_ppg_model/en_conformer_ctc_att/config.yaml")
+    with config_file.open("r", encoding="utf-8") as f:
+        args = yaml.safe_load(f)
+
+    args = argparse.Namespace(**args)
+
+    # This would have failed before the fix
+    model = build_model(args)
+
+    assert isinstance(model, PPGModel)
+    assert model.encoder._output_size == 144  # Check a known value from the config

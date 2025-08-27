@@ -56,6 +56,7 @@ class PPGModel(torch.nn.Module):
 def build_model(args):
     normalizer = UtteranceMVN(**args.normalize_conf)
     frontend = DefaultFrontend(**args.frontend_conf)
+    args.encoder_conf["input_size"] = frontend.n_mels
     encoder = ConformerEncoder(**args.encoder_conf)
     model = PPGModel(frontend, normalizer, encoder)
 

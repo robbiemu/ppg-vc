@@ -27,6 +27,8 @@ ckpt
 vc_gen_wavs
 tools/venv
 .env
+data-root/
+models/
 
 # AI Agents / Assistants
 AGENTS.md

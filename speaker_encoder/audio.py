@@ -31,16 +31,16 @@ def preprocess_wav(fpath_or_wav: str | Path | np.ndarray, source_sr: int | None 
     if isinstance(fpath_or_wav, str | Path):
         # Use torchaudio for loading and automatic resampling
         wav_tensor, source_sr = AudioProcessor.load_audio(
-            fpath_or_wav, target_sr=config.speaker_encoder.sampling_rate
+            fpath_or_wav, target_sr=config.audio.sampling_rate
         )
         wav = wav_tensor.squeeze().cpu().numpy()  # Convert to numpy for compatibility
     else:
         wav = fpath_or_wav
         # If source_sr is provided and differs, resample using torchaudio
-        if source_sr is not None and source_sr != config.speaker_encoder.sampling_rate:
+        if source_sr is not None and source_sr != config.audio.sampling_rate:
             wav_tensor = torch.from_numpy(wav).float().unsqueeze(0)
             resampled = AudioProcessor.resample(
-                wav_tensor, source_sr, config.speaker_encoder.sampling_rate
+                wav_tensor, source_sr, config.audio.sampling_rate
             )
             wav = resampled.squeeze().cpu().numpy()
 
@@ -64,14 +64,14 @@ def wav_to_mel_spectrogram(wav):
     # Use torchaudio for mel spectrogram computation
     mel_tensor = AudioProcessor.mel_spectrogram(
         wav_tensor,
-        sample_rate=config.speaker_encoder.sampling_rate,
+        sample_rate=config.audio.sampling_rate,
         n_fft=int(
-            config.speaker_encoder.sampling_rate
+            config.audio.sampling_rate
             * config.speaker_encoder.mel_window_length_ms
             / 1000
         ),
         hop_length=int(
-            config.speaker_encoder.sampling_rate
+            config.audio.sampling_rate
             * config.speaker_encoder.mel_window_step_ms
             / 1000
         ),
@@ -93,7 +93,7 @@ def trim_long_silences(wav):
     """
     # Compute the voice detection window size
     samples_per_window = (
-        config.speaker_encoder.vad_window_length * config.speaker_encoder.sampling_rate
+        config.speaker_encoder.vad_window_length * config.audio.sampling_rate
     ) // 1000
 
     # Trim the end of the audio to have a multiple of the window size
@@ -112,7 +112,7 @@ def trim_long_silences(wav):
         voice_flags.append(
             vad.is_speech(
                 pcm_wave[window_start * 2 : window_end * 2],
-                sample_rate=config.speaker_encoder.sampling_rate,
+                sample_rate=config.audio.sampling_rate,
             )
         )
     voice_flags = np.array(voice_flags)
